@@ -1,3 +1,41 @@
+# VidScoop — AI 短视频导演组：技能包 + 拉片工具
+
+> 一套在真实频道上跑出来的 AI 短视频制作流程：导演组技能（给 Agent 用）+ 本地拉片/质检 CLI（给人和脚本用）。
+> An AI short-video director's crew: agent skills + a local shot-breakdown/QA CLI. English summary: [README.en.md](README.en.md)
+
+**v0.2 新增**（v0.1 的浏览器扩展+视频转笔记保留，见下文）：
+
+## 1. 拉片工具（本地、零 API key）
+
+```bash
+pip install .            # 需要系统装好 ffmpeg / ffprobe
+vidscoop analyze 参考片.mp4 -o teardown/ --srt 参考片.srt
+vidscoop check 成片.mp4 --srt 成片.srt
+```
+
+- `analyze`：自动切镜、每镜关键帧、台词按镜头对齐，导出故事板 `report.html`、给笔记的 `report.md`、给 Agent/脚本读的 `shots.json` / `shots.csv`
+- `check`：发布前质检——响度 LUFS/真峰值、长静默、字幕闪现/重叠/语速、画幅；不合格退出码为 1，可进 CI
+
+## 2. 导演组技能包（Agent Skills）
+
+`skills/` 下 7 个技能，兼容 Claude Code / Codex 等支持 SKILL.md 的 Agent：
+
+| 技能 | 干什么 |
+|---|---|
+| ai-video-director | 总导演：锁简报、分阶段、验收门禁 |
+| ai-video-scriptwriter | 选题变节拍表剧本 |
+| ai-video-storyboard | 节拍表变分镜表 |
+| ai-video-art-director | 风格锚点、角色/场景锁定 |
+| video-deconstruction | 参考片逐镜拆解+反推提示词 |
+| series-pipeline | 连载系列流水线（固定主持/格式/节奏） |
+| episode-qa | 发布前质检门禁 |
+
+安装：`npx skills add YangPengWei666/VidScoop`（或手动把 `skills/` 拷进你的 Agent 技能目录）。
+
+这套流程来自真实生产：一档英文中国民间故事连载、一档中文情感文案连载、一个 AI 短剧学习账号。原则就三条：先小样后批量、出错先诊断再修、交片前自己完整看一遍。
+
+---
+
 # VidScoop（视频捞取器）
 
 > 浏览器里看到好视频，点一下，它变成你笔记库里的一篇 Markdown。
