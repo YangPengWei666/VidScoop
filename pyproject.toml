@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vidscoop"
+version = "0.2.0"
+description = "Local video shot breakdown, storyboard reports and pre-publish QA for short-video creators"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = ["video", "storyboard", "shot-detection", "ffmpeg", "subtitles", "qa"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Video",
+]
+
+[project.scripts]
+vidscoop = "vidscoop.cli:main"
+
+[tool.setuptools]
+packages = ["vidscoop"]
