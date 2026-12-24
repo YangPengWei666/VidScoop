@@ -9,6 +9,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.12"]
+        exclude:
+          # macOS runners queue long and get cancelled; one combo is enough
+          # signal there, Ubuntu/Windows keep both Python versions.
+          - os: macos-latest
+            python: "3.10"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
