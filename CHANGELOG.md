@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- `analyze`: rhythm metrics (avg/median shot length, cuts/min, longest shot),
+  `--frames-per-shot 1|2|3`, friendlier errors (missing ffmpeg/file/subtitles,
+  bad threshold), Chinese paths verified.
+- `check`: black-span and frozen-span detection, overlong subtitle line
+  (safe-area rough check, CJK-aware width), no-audio warning, WARN vs FAIL.
+- `vidscoop doctor` environment self-check.
+- Skills: worked example added to all 7 skills.
+- Docs: storyboard example under `docs/example/`, ROADMAP, PyPI checklist.
+
 ## v0.2.0 — 2026-12-24
 
 VidScoop grows from a browser capture tool into a local-first shot

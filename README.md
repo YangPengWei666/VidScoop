@@ -1,20 +1,42 @@
 # VidScoop — AI 短视频导演组：技能包 + 拉片工具
 
+[![CI](https://github.com/YangPengWei666/VidScoop/actions/workflows/ci.yml/badge.svg)](https://github.com/YangPengWei666/VidScoop/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+
 > 一套在真实频道上跑出来的 AI 短视频制作流程：导演组技能（给 Agent 用）+ 本地拉片/质检 CLI（给人和脚本用）。
-> An AI short-video director's crew: agent skills + a local shot-breakdown/QA CLI. English summary: [README.en.md](README.en.md)
+> Local-first video storyboard & QC CLI (not a downloader) + an AI short-video director's crew of agent skills. English: [README.en.md](README.en.md)
+
+![Storyboard example](docs/example/storyboard.png)
+
+*上图：`vidscoop analyze` 对合成示例片的输出（6 镜、平均 2.0s/镜、30 cuts/min），完整示例见 [docs/example](docs/example/README.md)。*
 
 **v0.2 新增**（v0.1 的浏览器扩展+视频转笔记保留，见下文）：
 
 ## 1. 拉片工具（本地、零 API key）
 
+需要系统装好 ffmpeg / ffprobe（`vidscoop doctor` 可自检）。
+
 ```bash
-pip install .            # 需要系统装好 ffmpeg / ffprobe
+pip install .            # PyPI 发布后可用 uvx vidscoop / pipx install vidscoop
+vidscoop doctor
 vidscoop analyze 参考片.mp4 -o teardown/ --srt 参考片.srt
 vidscoop check 成片.mp4 --srt 成片.srt
 ```
 
-- `analyze`：自动切镜、每镜关键帧、台词按镜头对齐，导出故事板 `report.html`、给笔记的 `report.md`、给 Agent/脚本读的 `shots.json` / `shots.csv`
-- `check`：发布前质检——响度 LUFS/真峰值、长静默、字幕闪现/重叠/语速、画幅；不合格退出码为 1，可进 CI
+- `analyze`：自动切镜、每镜关键帧（`--frames-per-shot 3` 出首/中/尾三帧）、台词按镜头对齐、节奏指标（平均镜长、cuts/min、最长镜），导出故事板 `report.html`、给笔记的 `report.md`、给 Agent/脚本读的 `shots.json` / `shots.csv`
+- `check`：发布前质检——响度 LUFS/真峰值、长静默、黑帧、冻结帧、字幕闪现/重叠/语速/超长行（安全区粗检）、画幅；不合格退出码为 1，可进 CI
+
+示例输出：
+
+```text
+$ vidscoop analyze demo.mp4 -o teardown/ --srt demo.srt
+6 shots, avg 2.0s/shot, 30.0 cuts/min -> teardown/report.html
+$ vidscoop check demo.mp4 --srt demo.srt
+loudness: -22.75 LUFS, true peak -18.67 dBTP
+  FAIL loudness -22.75 LUFS, target -14.0±2
+NOT READY
+```
 
 ## 2. 导演组技能包（Agent Skills）
 
@@ -30,9 +52,18 @@ vidscoop check 成片.mp4 --srt 成片.srt
 | series-pipeline | 连载系列流水线（固定主持/格式/节奏） |
 | episode-qa | 发布前质检门禁 |
 
-安装：`npx skills add YangPengWei666/VidScoop`（或手动把 `skills/` 拷进你的 Agent 技能目录）。
+安装：`npx skills add YangPengWei666/VidScoop`（或手动把 `skills/` 拷进你的 Agent 技能目录；只装一个加 `--skill <name>`）。
 
 这套流程来自真实生产：一档英文中国民间故事连载、一档中文情感文案连载、一个 AI 短剧学习账号。原则就三条：先小样后批量、出错先诊断再修、交片前自己完整看一遍。
+
+## FAQ
+
+- **切镜漏检/误检？** `--threshold` 调低出更多镜（0.2-0.3），调高更少。等亮度硬切是已知局限。
+- **没有字幕文件？** `--srt` 可选，不带也能切镜出故事板；台词对齐需要 srt。
+- **check 退出码 1 是崩了吗？** 不是，是质检不合格，FAIL 行写了原因；WARN 不拦发布。
+- **要 API key 吗？** CLI 不要，纯本地 ffmpeg。v0.1 转笔记功能需要自备 key，见下文。
+
+路线图见 [ROADMAP.md](ROADMAP.md)，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 

@@ -17,3 +17,10 @@ description: Turn a topic into a shootable short-video script as a beat table (3
 |---|---------|---------------|----------------------|-------|
 
 Plus: one-line hook, intended emotion at the end, and any line you are unsure about flagged for the director.
+
+## Example
+Input: topic "a vending machine that only sells memories", 45s vertical.
+Output beat table excerpt:
+| 1 | 0-4s | Close-up: a coin drops, machine hums, one can glows | "It only takes exact change." | coin, hum |
+| 2 | 4-10s | Wide: empty station, girl shakes the machine | "Hey. I paid for Tuesday." | rattle |
+Hook: exact change for a memory. Ending emotion: quiet ache, open loop.

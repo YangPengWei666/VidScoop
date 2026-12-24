@@ -1,0 +1,23 @@
+1
+00:00:00,300 --> 00:00:01,900
+The last bus never arrives.
+
+2
+00:00:02,300 --> 00:00:03,900
+But the timetable says it does.
+
+3
+00:00:04,300 --> 00:00:05,900
+So who has been driving it?
+
+4
+00:00:06,300 --> 00:00:07,900
+Check the depot log.
+
+5
+00:00:08,300 --> 00:00:09,900
+Every night, signed by nobody.
+
+6
+00:00:10,300 --> 00:00:11,900
+That is the point.

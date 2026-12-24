@@ -20,3 +20,14 @@ Covers loudness vs target, true peak, long silence gaps, subtitle flash/overlap/
 
 ## Verdict
 Pass / fail with a defect list ordered by severity. Defects go back to the stage that caused them; do not patch the export.
+
+## Example
+```
+$ vidscoop check episode.mp4 --srt episode.srt
+loudness: -21.3 LUFS, true peak -7.1 dBTP
+silence gaps: 3, subtitle issues: 2, black spans: 0, freeze spans: 1
+  WARN 1 frozen span(s) over 3s (stalled generation or intentional still?)
+  FAIL loudness -21.3 LUFS, target -14±2
+NOT READY
+```
+Verdict: fail, back to mix stage for loudness; freeze at 0:31 checked by eye — intentional still, keep.

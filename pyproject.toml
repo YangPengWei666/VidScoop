@@ -21,3 +21,7 @@ vidscoop = "vidscoop.cli:main"
 
 [tool.setuptools]
 packages = ["vidscoop"]
+
+[project.urls]
+Homepage = "https://github.com/YangPengWei666/VidScoop"
+Issues = "https://github.com/YangPengWei666/VidScoop/issues"

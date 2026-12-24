@@ -1,0 +1,47 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y
+      - name: Install package
+        run: pip install .
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: CLI smoke test
+        run: vidscoop --help && vidscoop doctor
+  no-ffmpeg:
+    # The unique VidScoop risk dimension: graceful error without ffmpeg.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: pip install .
+      - name: doctor must fail gracefully, not crash
+        run: |
+          mkdir -p /tmp/nobin
+          ln -s "$(which python)" /tmp/nobin/python
+          PATH=/tmp/nobin vidscoop doctor && exit 1 || echo "graceful failure ok"

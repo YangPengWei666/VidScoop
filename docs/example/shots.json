@@ -1,0 +1,103 @@
+{
+  "media": {
+    "path": "/tmp/vs-demo/demo.mp4",
+    "duration": 12.0,
+    "width": 540,
+    "height": 960,
+    "fps": 24.0,
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "has_audio": true
+  },
+  "rhythm": {
+    "shots": 6,
+    "avg_shot_s": 2.0,
+    "median_shot_s": 2.0,
+    "min_shot_s": 2.0,
+    "max_shot_s": 2.0,
+    "longest_shot": 1,
+    "cuts_per_minute": 30.0,
+    "shots_under_1s": 0,
+    "shots_over_5s": 0
+  },
+  "shots": [
+    {
+      "index": 1,
+      "start": 0.0,
+      "end": 2.0,
+      "keyframe": "frames/shot-001.jpg",
+      "keyframes": [
+        "frames/shot-001.jpg"
+      ],
+      "lines": [
+        "The last bus never arrives."
+      ],
+      "duration": 2.0
+    },
+    {
+      "index": 2,
+      "start": 2.0,
+      "end": 4.0,
+      "keyframe": "frames/shot-002.jpg",
+      "keyframes": [
+        "frames/shot-002.jpg"
+      ],
+      "lines": [
+        "But the timetable says it does."
+      ],
+      "duration": 2.0
+    },
+    {
+      "index": 3,
+      "start": 4.0,
+      "end": 6.0,
+      "keyframe": "frames/shot-003.jpg",
+      "keyframes": [
+        "frames/shot-003.jpg"
+      ],
+      "lines": [
+        "So who has been driving it?"
+      ],
+      "duration": 2.0
+    },
+    {
+      "index": 4,
+      "start": 6.0,
+      "end": 8.0,
+      "keyframe": "frames/shot-004.jpg",
+      "keyframes": [
+        "frames/shot-004.jpg"
+      ],
+      "lines": [
+        "Check the depot log."
+      ],
+      "duration": 2.0
+    },
+    {
+      "index": 5,
+      "start": 8.0,
+      "end": 10.0,
+      "keyframe": "frames/shot-005.jpg",
+      "keyframes": [
+        "frames/shot-005.jpg"
+      ],
+      "lines": [
+        "Every night, signed by nobody."
+      ],
+      "duration": 2.0
+    },
+    {
+      "index": 6,
+      "start": 10.0,
+      "end": 12.0,
+      "keyframe": "frames/shot-006.jpg",
+      "keyframes": [
+        "frames/shot-006.jpg"
+      ],
+      "lines": [
+        "That is the point."
+      ],
+      "duration": 2.0
+    }
+  ]
+}

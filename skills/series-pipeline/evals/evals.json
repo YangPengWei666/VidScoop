@@ -1,0 +1,11 @@
+{
+  "skill": "series-pipeline",
+  "evals": [
+    {
+      "prompt": "episode 8 of a weekly series",
+      "assertions": [
+        "episode.json status moves through the enum, fixed layers unchanged"
+      ]
+    }
+  ]
+}

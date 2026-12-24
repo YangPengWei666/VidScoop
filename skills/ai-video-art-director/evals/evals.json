@@ -1,0 +1,11 @@
+{
+  "skill": "ai-video-art-director",
+  "evals": [
+    {
+      "prompt": "night bus, folklore, vertical",
+      "assertions": [
+        "style anchors, palette, and a reject list are present"
+      ]
+    }
+  ]
+}

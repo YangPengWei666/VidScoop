@@ -1,0 +1,11 @@
+{
+  "skill": "ai-video-scriptwriter",
+  "evals": [
+    {
+      "prompt": "60s hook: the last bus that never arrives",
+      "assertions": [
+        "beat table with timings summing to 54-66s"
+      ]
+    }
+  ]
+}

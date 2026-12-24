@@ -1,0 +1,14 @@
+# Series fixed layer: change here, every episode inherits.
+# Override chain: episode.json > series_config.yaml > skill defaults.
+title: ""
+channel: ""
+logline: ""
+aspect: "9:16"
+target_duration_s: 60
+publish: {weekday: "", time: "", platforms: []}
+fixed_layers:
+  title_card: ""
+  subtitle_style: ""
+  bgm: ""
+  host_rotation: []
+qa: {preset: web, lang: zh}

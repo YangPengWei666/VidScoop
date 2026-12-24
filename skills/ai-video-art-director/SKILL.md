@@ -15,3 +15,8 @@ description: Lock the visual system for an AI video: style anchor, palette, ligh
 - Consistency beats beauty: a slightly plain shot that matches the series is worth more than a gorgeous shot from another movie.
 - Text overlays and titles are a separate layer: never bake layout decisions into generated frames; keep faces clear of title-safe areas.
 - When a generated shot breaks the lock (face drift, wardrobe change), reject and regenerate that shot — do not accept and hope nobody notices.
+
+## Example
+Style anchor: "1990s county-town night, sodium-vapor orange vs teal shadow, 35mm grain, practical light only."
+Character lock: host A — black bob, red scarf in every episode, never hats. Scene lock: studio wall left of frame, window right, desk lamp always on.
+Reject example: a generated shot with daylight through the window breaks the anchor; regenerate, do not color-grade around it.

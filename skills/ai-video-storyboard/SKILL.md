@@ -15,3 +15,8 @@ description: Convert a beat table into a shot list: one shot per beat with shot 
 ## Output: shot list
 | Shot | Beat | Seconds | Size | Camera | Action | Ref needed | Transition |
 |------|------|---------|------|--------|--------|------------|------------|
+
+## Example
+Input: beat 2 above (girl shakes machine, 6s).
+Output row: | 2 | 2 | 6s | Wide | Static | Girl shakes machine, can drops late | Character + station refs | Hard cut on rattle |
+Note: static camera because the comedy is in the timing, not the move.

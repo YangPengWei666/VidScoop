@@ -1,0 +1,7 @@
+shot,start,end,duration,keyframe,lines
+1,0.0,2.0,2.0,frames/shot-001.jpg,The last bus never arrives.
+2,2.0,4.0,2.0,frames/shot-002.jpg,But the timetable says it does.
+3,4.0,6.0,2.0,frames/shot-003.jpg,So who has been driving it?
+4,6.0,8.0,2.0,frames/shot-004.jpg,Check the depot log.
+5,8.0,10.0,2.0,frames/shot-005.jpg,"Every night, signed by nobody."
+6,10.0,12.0,2.0,frames/shot-006.jpg,That is the point.

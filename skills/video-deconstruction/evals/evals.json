@@ -1,0 +1,11 @@
+{
+  "skill": "video-deconstruction",
+  "evals": [
+    {
+      "prompt": "reference.mp4",
+      "assertions": [
+        "teardown cites vidscoop analyze output, steal/not-that separated"
+      ]
+    }
+  ]
+}

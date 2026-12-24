@@ -1,0 +1,11 @@
+{
+  "skill": "ai-video-director",
+  "evals": [
+    {
+      "prompt": "Make a 60s vertical folklore episode",
+      "assertions": [
+        "brief.md exists with aspect, duration, hook; no generation before script+storyboard approval"
+      ]
+    }
+  ]
+}

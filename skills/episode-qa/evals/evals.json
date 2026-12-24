@@ -1,0 +1,11 @@
+{
+  "skill": "episode-qa",
+  "evals": [
+    {
+      "prompt": "final.mp4 + final.srt",
+      "assertions": [
+        "runs vidscoop check, reports exit code and each FAIL with its stage owner"
+      ]
+    }
+  ]
+}

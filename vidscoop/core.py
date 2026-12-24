@@ -9,6 +9,8 @@ import csv
 import html
 import json
 import re
+import shutil
+import statistics
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -18,14 +20,43 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
+class VidScoopError(RuntimeError):
+    """User-facing error with an actionable message."""
+
+
+def require_ffmpeg() -> None:
+    missing = [t for t in ("ffmpeg", "ffprobe") if not shutil.which(t)]
+    if missing:
+        raise VidScoopError(
+            f"missing {' and '.join(missing)} on PATH; install ffmpeg first "
+            "(macOS: brew install ffmpeg · Windows: winget install Gyan.FFmpeg "
+            "· Debian/Ubuntu: sudo apt install ffmpeg)")
+
+
+def doctor() -> dict:
+    """Report ffmpeg/ffprobe presence and first version line."""
+    out = {}
+    for tool in ("ffmpeg", "ffprobe"):
+        exe = shutil.which(tool)
+        if not exe:
+            out[tool] = None
+            continue
+        r = _run([exe, "-version"])
+        out[tool] = (r.stdout or r.stderr).splitlines()[0] if (r.stdout or r.stderr) else exe
+    return out
+
+
 def probe(path: str | Path) -> dict:
     """Return normalized media info from ffprobe."""
+    require_ffmpeg()
+    if not Path(path).exists():
+        raise VidScoopError(f"file not found: {path}")
     out = _run([
         "ffprobe", "-v", "quiet", "-print_format", "json",
         "-show_format", "-show_streams", str(path),
     ])
     if out.returncode != 0:
-        raise RuntimeError(f"ffprobe failed for {path}: {out.stderr.strip()}")
+        raise VidScoopError(f"ffprobe could not read {path} (corrupt or unsupported file?): {out.stderr.strip()[:300]}")
     data = json.loads(out.stdout)
     video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
     audio = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), {})
@@ -54,7 +85,9 @@ class Shot:
     start: float
     end: float
     keyframe: str = ""
+    keyframes: list[str] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
+    cut_score: float | None = None
 
     @property
     def duration(self) -> float:
@@ -63,45 +96,102 @@ class Shot:
 
 def parse_scene_times(stderr: str) -> list[float]:
     """Extract pts_time values from ffmpeg showinfo output."""
-    times = []
-    for m in re.finditer(r"pts_time:([0-9]+(?:\.[0-9]+)?)", stderr):
-        t = float(m.group(1))
-        if t > 0.05:
-            times.append(t)
-    return sorted(set(times))
+    return [t for t, _ in parse_scene_scores(stderr)]
+
+
+def parse_scene_scores(stderr: str) -> list[tuple[float, float | None]]:
+    """Extract (pts_time, scene_score) pairs from showinfo+metadata output.
+
+    Keeping raw scores (TransNetV2-style predictions) lets users re-cut
+    at another threshold from shots.json without re-decoding the video.
+    """
+    pairs: list[tuple[float, float | None]] = []
+    pending: float | None = None
+    for line in stderr.splitlines():
+        m = re.search(r"pts_time:([0-9]+(?:\.[0-9]+)?)", line)
+        if m:
+            if pending is not None and pending > 0.05:
+                pairs.append((pending, None))
+            pending = float(m.group(1))
+            continue
+        m = re.search(r"lavfi\.scene_score=([0-9.]+)", line)
+        if m and pending is not None:
+            if pending > 0.05:
+                pairs.append((pending, round(float(m.group(1)), 4)))
+            pending = None
+    if pending is not None and pending > 0.05:
+        pairs.append((pending, None))
+    seen: dict[float, float | None] = {}
+    for t, score in pairs:
+        if seen.get(t) is None:
+            seen[t] = score
+    return sorted(seen.items())
 
 
 def detect_shots(path: str | Path, duration: float, threshold: float = 0.4,
                  min_shot: float = 0.8) -> list[Shot]:
     """Detect hard cuts with ffmpeg scene selection; merge too-short shots."""
     base = ["ffmpeg", "-i", str(path),
-            "-vf", f"select='gt(scene,{threshold})',showinfo"]
+            "-vf", f"select='gt(scene,{threshold})',metadata=print,showinfo"]
     # ffmpeg >= 7 renamed -vsync to -fps_mode; support both.
     out = _run(base + ["-fps_mode", "vfr", "-f", "null", "-"])
     if out.returncode != 0 and "fps_mode" in out.stderr:
         out = _run(base + ["-vsync", "vfr", "-f", "null", "-"])
-    cuts = [t for t in parse_scene_times(out.stderr) if t < duration - 0.05]
+    scored = [(t, sc) for t, sc in parse_scene_scores(out.stderr)
+              if t < duration - 0.05]
+    cuts = [t for t, _ in scored]
     bounds = [0.0]
     for t in cuts:
         if t - bounds[-1] >= min_shot:
             bounds.append(t)
     bounds.append(duration)
-    return [Shot(i + 1, round(bounds[i], 3), round(bounds[i + 1], 3))
-            for i in range(len(bounds) - 1)]
+    shots = [Shot(i + 1, round(bounds[i], 3), round(bounds[i + 1], 3))
+             for i in range(len(bounds) - 1)]
+    kept = {round(t, 3) for t in bounds[1:-1]}
+    for shot in shots[1:]:
+        shot.cut_score = dict((round(t, 3), sc) for t, sc in scored).get(shot.start)
+    return shots
 
 
-def extract_keyframes(path: str | Path, shots: list[Shot], out_dir: Path) -> None:
+def extract_keyframes(path: str | Path, shots: list[Shot], out_dir: Path,
+                      per_shot: int = 1) -> None:
+    """Extract 1 keyframe (midpoint) or up to 3 (start/mid/end) per shot."""
+    per_shot = max(1, min(3, per_shot))
     frames = out_dir / "frames"
     frames.mkdir(parents=True, exist_ok=True)
+    fracs = {1: [0.5], 2: [0.25, 0.75], 3: [0.1, 0.5, 0.9]}[per_shot]
     for shot in shots:
-        mid = shot.start + (shot.end - shot.start) / 2
-        name = f"shot-{shot.index:03d}.jpg"
-        _run([
-            "ffmpeg", "-y", "-ss", f"{mid:.3f}", "-i", str(path),
-            "-frames:v", "1", "-q:v", "3", str(frames / name),
-        ])
-        if (frames / name).exists():
-            shot.keyframe = f"frames/{name}"
+        for j, frac in enumerate(fracs):
+            t = shot.start + (shot.end - shot.start) * frac
+            name = (f"shot-{shot.index:03d}.jpg" if per_shot == 1
+                    else f"shot-{shot.index:03d}-{chr(97 + j)}.jpg")
+            _run([
+                "ffmpeg", "-y", "-ss", f"{t:.3f}", "-i", str(path),
+                "-frames:v", "1", "-q:v", "3", str(frames / name),
+            ])
+            if (frames / name).exists():
+                shot.keyframes.append(f"frames/{name}")
+        if shot.keyframes:
+            shot.keyframe = shot.keyframes[len(shot.keyframes) // 2]
+
+
+def rhythm_stats(shots: list[Shot], duration: float) -> dict:
+    """Editing-rhythm metrics: how fast the cuts come."""
+    if not shots:
+        return {}
+    durs = [s.duration for s in shots]
+    longest = max(shots, key=lambda s: s.duration)
+    return {
+        "shots": len(shots),
+        "avg_shot_s": round(statistics.mean(durs), 2),
+        "median_shot_s": round(statistics.median(durs), 2),
+        "min_shot_s": min(durs),
+        "max_shot_s": max(durs),
+        "longest_shot": longest.index,
+        "cuts_per_minute": round(len(shots) / duration * 60, 1) if duration else 0,
+        "shots_under_1s": sum(1 for d in durs if d < 1.0),
+        "shots_over_5s": sum(1 for d in durs if d > 5.0),
+    }
 
 
 # ---------- subtitles ----------
@@ -146,7 +236,24 @@ def assign_cues(shots: list[Shot], cues: list[Cue]) -> None:
                 break
 
 
-def subtitle_issues(cues: list[Cue], max_cps: float = 20.0) -> list[dict]:
+PRESETS = {
+    # Loudness targets: broadcast/streaming are EBU R128 norms;
+    # web -14 LUFS is a measured platform convention, not an official spec.
+    "web": {"target_lufs": -14.0, "source": "platform convention (measured)"},
+    "streaming": {"target_lufs": -18.0, "source": "EBU R128 s2"},
+    "broadcast": {"target_lufs": -23.0, "source": "EBU R128-2023"},
+}
+SUBTITLE_PROFILES = {
+    # Netflix timed-text guides: EN 42 chars/line, 20 CPS adult;
+    # ZH figures are consistent secondary citations, verify before
+    # treating as contract. Common: 0.83-7s per cue, max 2 lines.
+    "en": {"max_cps": 20.0, "max_line_chars": 42, "source": "Netflix EN guide"},
+    "zh": {"max_cps": 9.0, "max_line_chars": 32, "source": "Netflix ZH guide (secondary)"},
+}
+
+
+def subtitle_issues(cues: list[Cue], max_cps: float = 20.0,
+                    max_line_chars: int = 44) -> list[dict]:
     issues = []
     prev = None
     for i, cue in enumerate(cues, 1):
@@ -156,6 +263,20 @@ def subtitle_issues(cues: list[Cue], max_cps: float = 20.0) -> list[dict]:
             issues.append({"cue": i, "kind": "too_fast", "detail": f"{cue.cps} cps > {max_cps}"})
         if cue.end - cue.start < 0.5:
             issues.append({"cue": i, "kind": "flash", "detail": f"{cue.end - cue.start:.2f}s"})
+        elif cue.end - cue.start < 0.83:
+            issues.append({"cue": i, "kind": "short_cue",
+                           "detail": f"{cue.end - cue.start:.2f}s < 0.83s (Netflix min)"})
+        if cue.end - cue.start > 7.0:
+            issues.append({"cue": i, "kind": "long_cue",
+                           "detail": f"{cue.end - cue.start:.2f}s > 7s (Netflix max)"})
+        # Safe-area rough check: very long single lines overflow the
+        # subtitle safe area on vertical video and get covered by UI.
+        # Display width: CJK chars count double, so 44 units ~= 22 CJK
+        # chars or 44 latin chars on one vertical-video subtitle line.
+        width = sum(2 if ord(ch) > 0x2E7F else 1 for ch in cue.text)
+        if width > max_line_chars:
+            issues.append({"cue": i, "kind": "long_line",
+                           "detail": f"display width {width} > {max_line_chars}, may overflow safe area"})
         if prev and cue.start < prev.end:
             issues.append({"cue": i, "kind": "overlap", "detail": f"starts {prev.end - cue.start:.2f}s before previous ends"})
         prev = cue
@@ -200,6 +321,37 @@ def detect_silence(path: str | Path, noise_db: float = -45.0,
     return gaps
 
 
+def _parse_spans(stderr: str, start_key: str, end_key: str) -> list[dict]:
+    spans, start = [], None
+    for line in stderr.splitlines():
+        m = re.search(rf"{start_key}: ([0-9.]+)", line)
+        if m:
+            start = float(m.group(1))
+        m = re.search(rf"{end_key}: ([0-9.]+)", line)
+        if m and start is not None:
+            end = float(m.group(1))
+            spans.append({"start": start, "end": end,
+                          "duration": round(end - start, 3)})
+            start = None
+    return spans
+
+
+def detect_black(path: str | Path, min_duration: float = 0.5) -> list[dict]:
+    """Black-frame spans (broken renders, accidental black gaps)."""
+    out = _run(["ffmpeg", "-i", str(path), "-an",
+                "-vf", f"blackdetect=d={min_duration}:pix_th=0.10",
+                "-f", "null", "-"])
+    return _parse_spans(out.stderr, "black_start", "black_end")
+
+
+def detect_freeze(path: str | Path, min_duration: float = 2.0) -> list[dict]:
+    """Frozen-frame spans (stalled generation, duplicated frames)."""
+    out = _run(["ffmpeg", "-i", str(path), "-an",
+                "-vf", f"freezedetect=n=-60dB:d={min_duration}",
+                "-f", "null", "-"])
+    return _parse_spans(out.stderr, "freeze_start", "freeze_end")
+
+
 # ---------- reports ----------
 
 def fmt_time(t: float) -> str:
@@ -207,9 +359,13 @@ def fmt_time(t: float) -> str:
     return f"{int(m):02d}:{s:05.2f}"
 
 
-def write_reports(info: dict, shots: list[Shot], out_dir: Path) -> None:
+def write_reports(info: dict, shots: list[Shot], out_dir: Path,
+                  method: str = "ffmpeg-scene", threshold: float = 0.4) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    payload = {"media": info, "shots": [asdict(s) | {"duration": s.duration} for s in shots]}
+    stats = rhythm_stats(shots, info["duration"])
+    payload = {"media": info, "method": method, "threshold": threshold,
+               "rhythm": stats,
+               "shots": [asdict(s) | {"duration": s.duration} for s in shots]}
     (out_dir / "shots.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(out_dir / "shots.csv", "w", newline="", encoding="utf-8") as fh:
@@ -219,46 +375,77 @@ def write_reports(info: dict, shots: list[Shot], out_dir: Path) -> None:
             w.writerow([s.index, s.start, s.end, s.duration, s.keyframe, " / ".join(s.lines)])
     md = [f"# Shot breakdown: {Path(info['path']).name}", "",
           f"- Duration: {info['duration']:.2f}s · {info.get('width')}x{info.get('height')} · {info.get('fps')} fps",
-          f"- Shots: {len(shots)}", "",
+          f"- Shots: {len(shots)} · avg {stats.get('avg_shot_s')}s · "
+          f"median {stats.get('median_shot_s')}s · {stats.get('cuts_per_minute')} cuts/min · "
+          f"longest shot #{stats.get('longest_shot')} ({stats.get('max_shot_s')}s)",
+          "",
           "| # | Time | Dur | Lines |", "|---|---|---|---|"]
     for s in shots:
         md.append(f"| {s.index} | {fmt_time(s.start)}-{fmt_time(s.end)} | {s.duration}s | {' / '.join(s.lines)} |")
     (out_dir / "report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     cards = []
     for s in shots:
-        img = f'<img src="{html.escape(s.keyframe)}" alt="shot {s.index}">' if s.keyframe else ""
+        img = (f'<img src="{html.escape(s.keyframe)}" '
+               f'alt="shot {s.index} at {fmt_time(s.start)}, {s.duration}s">'
+               if s.keyframe else "")
         lines = html.escape(" / ".join(s.lines))
         cards.append(
             f'<figure>{img}<figcaption>#{s.index} {fmt_time(s.start)}-{fmt_time(s.end)}'
             f' ({s.duration}s)<br>{lines}</figcaption></figure>')
-    page = ("<!doctype html><meta charset='utf-8'>"
-            f"<title>Shot breakdown</title>"
-            "<style>body{font-family:system-ui;margin:24px;background:#111;color:#eee}"
+    page = ("<!doctype html><html lang='en'><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>Shot breakdown: {html.escape(Path(info['path']).name)}</title>"
+            "<style>body{font-family:system-ui;margin:24px;background:#111;color:#f5f5f5}"
             ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}"
-            "figure{margin:0}img{width:100%;border-radius:8px}figcaption{font-size:13px;opacity:.85;margin-top:6px}</style>"
-            f"<h1>{html.escape(Path(info['path']).name)}</h1>"
-            f"<p>{info['duration']:.2f}s · {len(shots)} shots</p>"
-            f"<div class='grid'>{''.join(cards)}</div>")
+            "figure{margin:0}img{width:100%;border-radius:8px}"
+            "figcaption{font-size:13px;color:#d8d8d8;margin-top:6px}</style>"
+            f"<header><h1>{html.escape(Path(info['path']).name)}</h1>"
+            f"<p>{info['duration']:.2f}s · {len(shots)} shots · "
+            f"avg {stats.get('avg_shot_s')}s/shot · {stats.get('cuts_per_minute')} cuts/min</p></header>"
+            f"<main class='grid'>{''.join(cards)}</main></html>")
     (out_dir / "report.html").write_text(page, encoding="utf-8")
 
 
+def _read_srt(srt: str | Path) -> list[Cue]:
+    if not Path(srt).exists():
+        raise VidScoopError(f"subtitle file not found: {srt}")
+    return parse_srt(Path(srt).read_text(encoding="utf-8-sig"))
+
+
 def analyze(path: str | Path, out_dir: str | Path, srt: str | Path | None = None,
-            threshold: float = 0.4) -> dict:
+            threshold: float = 0.4, frames_per_shot: int = 1) -> dict:
+    if not 0 < threshold < 1:
+        raise VidScoopError(f"--threshold must be between 0 and 1, got {threshold}")
     info = probe(path)
+    if not info["duration"]:
+        raise VidScoopError(f"could not determine duration of {path}")
     shots = detect_shots(path, info["duration"], threshold=threshold)
     out = Path(out_dir)
-    extract_keyframes(path, shots, out)
+    extract_keyframes(path, shots, out, per_shot=frames_per_shot)
     if srt:
-        cues = parse_srt(Path(srt).read_text(encoding="utf-8-sig"))
-        assign_cues(shots, cues)
-    write_reports(info, shots, out)
-    return {"media": info, "shots": len(shots), "out_dir": str(out)}
+        assign_cues(shots, _read_srt(srt))
+    write_reports(info, shots, out, threshold=threshold)
+    return {"media": info, "shots": len(shots),
+            "rhythm": rhythm_stats(shots, info["duration"]),
+            "out_dir": str(out)}
 
 
 def check(path: str | Path, srt: str | Path | None = None,
-          target_lufs: float = -14.0) -> dict:
+          target_lufs: float | None = None, preset: str = "web",
+          lang: str = "en") -> dict:
+    if preset not in PRESETS:
+        raise VidScoopError(f"unknown preset {preset!r}, choose from {sorted(PRESETS)}")
+    if lang not in SUBTITLE_PROFILES:
+        raise VidScoopError(f"unknown lang {lang!r}, choose from {sorted(SUBTITLE_PROFILES)}")
+    if target_lufs is None:
+        target_lufs = PRESETS[preset]["target_lufs"]
     info = probe(path)
     problems: list[str] = []
+    warnings: list[str] = []
+    if not info["has_audio"]:
+        warnings.append("no audio track (silent video?)")
+    if not info["width"]:
+        problems.append("no video stream found")
     if info["width"] and info["height"]:
         ratio = info["width"] / info["height"]
         if abs(ratio - 9 / 16) > 0.02 and abs(ratio - 16 / 9) > 0.02 and abs(ratio - 1) > 0.02:
@@ -266,7 +453,8 @@ def check(path: str | Path, srt: str | Path | None = None,
     loud = measure_loudness(path) if info["has_audio"] else {}
     if loud:
         if abs(loud["integrated_lufs"] - target_lufs) > 2:
-            problems.append(f"loudness {loud['integrated_lufs']} LUFS, target {target_lufs}±2")
+            problems.append(f"loudness {loud['integrated_lufs']} LUFS, target {target_lufs}±2 "
+                            f"[{preset}: {PRESETS[preset]['source']}]")
         if loud["true_peak_dbtp"] > -1.0:
             problems.append(f"true peak {loud['true_peak_dbtp']} dBTP above -1")
     gaps = detect_silence(path) if info["has_audio"] else []
@@ -275,10 +463,25 @@ def check(path: str | Path, srt: str | Path | None = None,
         problems.append(f"{len(long_gaps)} silence gap(s) over 1.5s")
     issues = []
     if srt:
-        cues = parse_srt(Path(srt).read_text(encoding="utf-8-sig"))
-        issues = subtitle_issues(cues)
+        prof = SUBTITLE_PROFILES[lang]
+        issues = subtitle_issues(_read_srt(srt), max_cps=prof["max_cps"],
+                                 max_line_chars=prof["max_line_chars"])
         if issues:
             problems.append(f"{len(issues)} subtitle issue(s)")
-    return {"media": info, "loudness": loud, "silence_gaps": gaps,
-            "subtitle_issues": issues, "problems": problems,
-            "ok": not problems}
+    black = detect_black(path)
+    # A black span covering nearly the whole video is a broken render;
+    # short head/tail fades are normal, so only flag interior/long ones.
+    bad_black = [b for b in black
+                 if b["duration"] > 1.0 and b["start"] > 0.5
+                 and b["end"] < info["duration"] - 0.5]
+    if bad_black:
+        problems.append(f"{len(bad_black)} interior black span(s) over 1s")
+    freeze = detect_freeze(path)
+    long_freeze = [f for f in freeze if f["duration"] > 3.0]
+    if long_freeze:
+        warnings.append(f"{len(long_freeze)} frozen span(s) over 3s "
+                        "(stalled generation or intentional still?)")
+    return {"preset": preset, "lang": lang, "media": info, "loudness": loud, "silence_gaps": gaps,
+            "subtitle_issues": issues, "black_spans": black,
+            "freeze_spans": freeze, "problems": problems,
+            "warnings": warnings, "ok": not problems}

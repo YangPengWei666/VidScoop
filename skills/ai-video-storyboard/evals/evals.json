@@ -1,0 +1,11 @@
+{
+  "skill": "ai-video-storyboard",
+  "evals": [
+    {
+      "prompt": "script.md with 6 beats",
+      "assertions": [
+        "storyboard rows cover all 6 beats, each with shot size and camera move"
+      ]
+    }
+  ]
+}
