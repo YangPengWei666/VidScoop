@@ -6,7 +6,7 @@ import json
 import sys
 
 from . import __version__
-from .core import VidScoopError, analyze, check, doctor
+from .core import PLATFORM_PRESETS, VidScoopError, analyze, check, doctor
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
                       help="override preset loudness target")
     p_ck.add_argument("--preset", choices=("web", "streaming", "broadcast"),
                       default="web", help="loudness preset (default: web -14 LUFS convention)")
+    p_ck.add_argument("--platform", choices=tuple(PLATFORM_PRESETS),
+                      help="check aspect and minimum resolution; vertical also tightens subtitle limits")
     p_ck.add_argument("--lang", choices=("en", "zh"), default="en",
                       help="subtitle profile: en 20cps/42chars, zh 9cps (Netflix guides)")
     p_ck.add_argument("--json", action="store_true", help="print machine-readable JSON")
@@ -70,7 +72,7 @@ def _dispatch(args) -> int:
         return 0
 
     result = check(args.video, srt=args.srt, target_lufs=args.target_lufs,
-                   preset=args.preset, lang=args.lang)
+                   preset=args.preset, lang=args.lang, platform=args.platform)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

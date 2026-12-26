@@ -15,6 +15,7 @@ import subprocess
 from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from heapq import heappop, heappush
+from math import gcd
 from pathlib import Path
 
 
@@ -290,12 +291,19 @@ PRESETS = {
     "streaming": {"target_lufs": -18.0, "source": "EBU R128 s2"},
     "broadcast": {"target_lufs": -23.0, "source": "EBU R128-2023"},
 }
+PLATFORM_PRESETS = {
+    "vertical": {"aspect": (9, 16), "min_resolution": (720, 1280)},
+    "horizontal": {"aspect": (16, 9), "min_resolution": (1280, 720)},
+    "square": {"aspect": (1, 1), "min_resolution": (1080, 1080)},
+}
 SUBTITLE_PROFILES = {
     # Netflix timed-text guides: EN 42 chars/line, 20 CPS adult;
     # ZH figures are consistent secondary citations, verify before
     # treating as contract. Common: 0.83-7s per cue, max 2 lines.
-    "en": {"max_cps": 20.0, "max_line_chars": 42, "source": "Netflix EN guide"},
-    "zh": {"max_cps": 9.0, "max_line_chars": 32, "source": "Netflix ZH guide (secondary)"},
+    "en": {"max_cps": 20.0, "max_line_chars": 42, "vertical_max_line_chars": 32,
+           "source": "Netflix EN guide"},
+    "zh": {"max_cps": 9.0, "max_line_chars": 32, "vertical_max_line_chars": 24,
+           "source": "Netflix ZH guide (secondary)"},
 }
 
 
@@ -319,6 +327,41 @@ def _cue_overlaps(cues: list[Cue]) -> dict[int, tuple[int, float]]:
             overlaps.setdefault(later, (earlier, min(end, cue.end) - cue.start))
         heappush(active, (position, cue.end))
     return overlaps
+def _validate_platform(platform: str) -> None:
+    if platform not in PLATFORM_PRESETS:
+        raise VidScoopError(f"unknown platform {platform!r}, choose from {sorted(PLATFORM_PRESETS)}")
+
+
+def platform_issues(info: dict, platform: str) -> list[dict]:
+    """Check coded dimensions against a platform's aspect and minimum resolution.
+
+    probe() does not expose rotation metadata, so videos rotated only for
+    playback are checked in their encoded orientation, not as displayed.
+    """
+    _validate_platform(platform)
+    width, height = info.get("width"), info.get("height")
+    if not all(isinstance(value, int) and value > 0 for value in (width, height)):
+        raise VidScoopError(f"{platform} requires positive integer video dimensions, "
+                            f"got width={width!r}, height={height!r}")
+    spec = PLATFORM_PRESETS[platform]
+    aspect_width, aspect_height = spec["aspect"]
+    min_width, min_height = spec["min_resolution"]
+    issues = []
+    actual = width * aspect_height
+    expected = height * aspect_width
+    if 100 * abs(actual - expected) > 2 * expected:
+        divisor = gcd(width, height)
+        issues.append({
+            "kind": "platform_aspect", "severity": "error",
+            "message": f"{platform} aspect {width // divisor}:{height // divisor} ({width}x{height}), "
+                       f"expected {aspect_width}:{aspect_height} ±2%",
+        })
+    if width < min_width or height < min_height:
+        issues.append({
+            "kind": "platform_resolution", "severity": "warning",
+            "message": f"{platform} resolution {width}x{height}, expected at least {min_width}x{min_height}",
+        })
+    return issues
 
 
 def subtitle_issues(cues: list[Cue], max_cps: float = 20.0,
@@ -507,21 +550,30 @@ def analyze(path: str | Path, out_dir: str | Path, srt: str | Path | None = None
 
 def check(path: str | Path, srt: str | Path | None = None,
           target_lufs: float | None = None, preset: str = "web",
-          lang: str = "en") -> dict:
+          lang: str = "en", platform: str | None = None) -> dict:
     if preset not in PRESETS:
         raise VidScoopError(f"unknown preset {preset!r}, choose from {sorted(PRESETS)}")
     if lang not in SUBTITLE_PROFILES:
         raise VidScoopError(f"unknown lang {lang!r}, choose from {sorted(SUBTITLE_PROFILES)}")
+    if platform is not None:
+        _validate_platform(platform)
     if target_lufs is None:
         target_lufs = PRESETS[preset]["target_lufs"]
     info = probe(path)
+    platform_findings = platform_issues(info, platform) if platform is not None else []
     problems: list[str] = []
     warnings: list[str] = []
     if not info["has_audio"]:
         warnings.append("no audio track (silent video?)")
-    if not info["width"]:
+    if platform is not None:
+        for issue in platform_findings:
+            if issue["severity"] == "error":
+                problems.append(issue["message"])
+            else:
+                warnings.append(issue["message"])
+    elif not info.get("width"):
         problems.append("no video stream found")
-    if info["width"] and info["height"]:
+    elif info.get("height"):
         ratio = info["width"] / info["height"]
         if abs(ratio - 9 / 16) > 0.02 and abs(ratio - 16 / 9) > 0.02 and abs(ratio - 1) > 0.02:
             problems.append(f"unusual aspect ratio {info['width']}x{info['height']}")
@@ -539,8 +591,9 @@ def check(path: str | Path, srt: str | Path | None = None,
     issues = []
     if srt:
         prof = SUBTITLE_PROFILES[lang]
+        line_limit = "vertical_max_line_chars" if platform == "vertical" else "max_line_chars"
         issues = subtitle_issues(_read_srt(srt), max_cps=prof["max_cps"],
-                                 max_line_chars=prof["max_line_chars"])
+                                 max_line_chars=prof[line_limit])
         if issues:
             problems.append(f"{len(issues)} subtitle issue(s)")
     black = detect_black(path)
@@ -556,7 +609,8 @@ def check(path: str | Path, srt: str | Path | None = None,
     if long_freeze:
         warnings.append(f"{len(long_freeze)} frozen span(s) over 3s "
                         "(stalled generation or intentional still?)")
-    return {"preset": preset, "lang": lang, "media": info, "loudness": loud, "silence_gaps": gaps,
+    return {"preset": preset, "platform": platform, "lang": lang, "media": info,
+            "loudness": loud, "silence_gaps": gaps, "platform_issues": platform_findings,
             "subtitle_issues": issues, "black_spans": black,
             "freeze_spans": freeze, "problems": problems,
             "warnings": warnings, "ok": not problems}

@@ -11,7 +11,7 @@
 - [ ] PyPI release (`uvx vidscoop` / `pipx install vidscoop`) via Trusted Publishing
 - [ ] Optional ASR: `--asr` with faster-whisper as an optional extra, still local
 - [ ] OCR of burned-in captions as an optional extra
-- [ ] Platform presets for `check` (vertical short / horizontal / square targets)
+- [x] Platform presets for `check` (vertical short / horizontal / square targets)
 - [ ] Skills distribution: skills.sh listing, agentskill.sh submission
 - [ ] `analyze --contact-sheet` single-image storyboard export
 

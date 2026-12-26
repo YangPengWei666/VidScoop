@@ -1,12 +1,16 @@
+import io
+import json
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from vidscoop.core import (Shot, VidScoopError, analyze, assign_cues, check,
-                           parse_scene_times, parse_srt, rhythm_stats,
-                           subtitle_issues)
+from vidscoop.cli import main
+from vidscoop.core import (Cue, Shot, VidScoopError, analyze, assign_cues, check,
+                           parse_scene_times, parse_srt, platform_issues, probe,
+                           rhythm_stats, subtitle_issues)
 
 SRT = """1
 00:00:00,500 --> 00:00:02,000
@@ -65,6 +69,134 @@ class TestRhythmAndIssues(unittest.TestCase):
     def test_missing_file_friendly_error(self):
         with self.assertRaises(VidScoopError):
             analyze("/nonexistent/不存在.mp4", "out")
+
+
+class TestPlatformIssues(unittest.TestCase):
+    def test_exact_minimum_passes(self):
+        for platform, width, height in (("vertical", 720, 1280), ("horizontal", 1280, 720),
+                                        ("square", 1080, 1080)):
+            with self.subTest(platform=platform):
+                self.assertEqual(platform_issues({"width": width, "height": height}, platform), [])
+
+    def test_wrong_aspect_is_error(self):
+        issue, = platform_issues({"width": 2560, "height": 1440}, "vertical")
+        self.assertEqual(issue["kind"], "platform_aspect")
+        self.assertEqual(issue["severity"], "error")
+        self.assertIn("16:9", issue["message"])
+        self.assertIn("9:16", issue["message"])
+
+    def test_probe_uses_coded_dimensions_despite_display_rotation(self):
+        video = {"codec_type": "video", "width": 1920, "height": 1080,
+                 "side_data_list": [{"side_data_type": "Display Matrix", "rotation": 90}]}
+        output = subprocess.CompletedProcess([], 0, stdout=json.dumps({"streams": [video]}))
+        with patch("vidscoop.core.require_ffmpeg"), patch("vidscoop.core._run", return_value=output):
+            info = probe(__file__)
+        self.assertEqual((info["width"], info["height"]), (1920, 1080))
+        self.assertEqual(platform_issues(info, "horizontal"), [])
+        self.assertEqual({issue["kind"] for issue in platform_issues(info, "vertical")},
+                         {"platform_aspect", "platform_resolution"})
+
+    def test_odd_dimensions_are_not_rounded(self):
+        info = {"width": 1079, "height": 1919}
+        self.assertEqual(platform_issues(info, "vertical"), [])
+        issues = platform_issues(info, "square")
+        self.assertIn("platform_resolution", {issue["kind"] for issue in issues})
+
+    def test_invalid_dimensions_raise_friendly_error(self):
+        for info in ({}, {"width": 720}, {"height": 1280}, {"width": None, "height": None},
+                     {"width": 0, "height": 1280}, {"width": 720, "height": 0}):
+            with self.subTest(info=info):
+                with self.assertRaisesRegex(VidScoopError, "positive integer video dimensions"):
+                    platform_issues(info, "vertical")
+                with patch("vidscoop.core.probe", return_value={"has_audio": False, **info}):
+                    with self.assertRaisesRegex(VidScoopError, "positive integer video dimensions"):
+                        check("demo.mp4", platform="vertical")
+
+    def test_either_dimension_below_minimum_warns(self):
+        for width, height in ((719, 1280), (720, 1279), (360, 640)):
+            with self.subTest(width=width, height=height):
+                issue, = platform_issues({"width": width, "height": height}, "vertical")
+                self.assertEqual(issue["kind"], "platform_resolution")
+                self.assertEqual(issue["severity"], "warning")
+                self.assertIn(f"{width}x{height}", issue["message"])
+                self.assertIn("720x1280", issue["message"])
+
+    def test_relative_tolerance_includes_both_edges(self):
+        for platform, height, lower, upper in (("horizontal", 1800, 3136, 3264),
+                                               ("vertical", 3200, 1764, 1836)):
+            for width in (lower - 1, lower, lower + 1, upper - 1, upper, upper + 1):
+                with self.subTest(platform=platform, width=width):
+                    issues = platform_issues({"width": width, "height": height}, platform)
+                    expected = [] if lower <= width <= upper else ["platform_aspect"]
+                    self.assertEqual([issue["kind"] for issue in issues], expected)
+
+    def test_unknown_platform_rejected_before_probe(self):
+        message = "unknown platform 'other', choose from .*horizontal.*square.*vertical"
+        with self.assertRaisesRegex(VidScoopError, message):
+            check("missing.mp4", platform="other")
+        with self.assertRaisesRegex(VidScoopError, message):
+            platform_issues({}, "other")
+
+
+class TestPlatformCheck(unittest.TestCase):
+    def test_check_help_lists_platform_choices(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            with self.assertRaises(SystemExit) as exit_info:
+                main(["check", "--help"])
+        self.assertEqual(exit_info.exception.code, 0)
+        self.assertIn("--platform {vertical,horizontal,square}", " ".join(output.getvalue().split()))
+
+    def test_check_result_round_trips_through_json(self):
+        info = {"width": 1280, "height": 720, "has_audio": False, "duration": 5.0}
+        with (patch("vidscoop.core.probe", return_value=info),
+              patch("vidscoop.core.detect_black", return_value=[]),
+              patch("vidscoop.core.detect_freeze", return_value=[])):
+            result = check("demo.mp4", platform="vertical")
+        self.assertEqual(len(result["platform_issues"]), 2)
+        self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_cli_combines_presets_and_distinguishes_warnings_from_errors(self):
+        loudness = {"integrated_lufs": -23.0, "true_peak_dbtp": -2.0}
+        cases = (
+            ("vertical", 720, 1280, 0, []),
+            ("horizontal", 640, 360, 0, ["platform_resolution"]),
+            ("horizontal", 1632, 900, 0, []),
+            ("horizontal", 1080, 1080, 1, ["platform_aspect", "platform_resolution"]),
+        )
+        for platform, width, height, exit_code, kinds in cases:
+            info = {"width": width, "height": height, "has_audio": True, "duration": 5.0}
+            with (self.subTest(platform=platform, width=width, height=height),
+                  patch("vidscoop.core.probe", return_value=info),
+                  patch("vidscoop.core.measure_loudness", return_value=loudness),
+                  patch("vidscoop.core._run", return_value=subprocess.CompletedProcess([], 0, stderr="")),
+                  patch("sys.stdout", new_callable=io.StringIO) as output):
+                status = main(["check", "demo.mp4", "--platform", platform,
+                               "--preset", "broadcast", "--json"])
+                result = json.loads(output.getvalue())
+                self.assertEqual(status, exit_code)
+                self.assertEqual(result["platform"], platform)
+                self.assertEqual(result["preset"], "broadcast")
+                findings = result["platform_issues"]
+                self.assertCountEqual([issue["kind"] for issue in findings], kinds)
+                for severity, bucket in (("error", "problems"), ("warning", "warnings")):
+                    messages = [issue["message"] for issue in findings if issue["severity"] == severity]
+                    self.assertEqual(result[bucket], messages)
+
+    def test_vertical_tightens_subtitle_safe_area(self):
+        info = {"width": 720, "height": 1280, "has_audio": False, "duration": 5.0}
+        for lang, text in (("en", "a" * 33), ("zh", "字" * 13)):
+            with (self.subTest(lang=lang),
+                  patch("vidscoop.core.probe", return_value=info),
+                  patch("vidscoop.core._read_srt", return_value=[Cue(0, 3, text)]),
+                  patch("vidscoop.core.detect_black", return_value=[]),
+                  patch("vidscoop.core.detect_freeze", return_value=[])):
+                default = check("demo.mp4", srt="demo.srt", lang=lang)
+                self.assertIsNone(default["platform"])
+                self.assertTrue(default["ok"])
+                vertical = check("demo.mp4", srt="demo.srt", lang=lang, platform="vertical")
+                self.assertFalse(vertical["ok"])
+                issue, = vertical["subtitle_issues"]
+                self.assertEqual(issue["kind"], "long_line")
 
 
 class TestSceneParse(unittest.TestCase):

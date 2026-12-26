@@ -7,6 +7,9 @@
   `check` now distinguishes `out_of_order` from `overlap` and detects nested
   overlaps. `analyze` uses binary search for midpoint alignment and skips gaps.
   Added seeded parser tests and a reproducible benchmark in `tests/bench_srt.py`.
+- `check --platform {vertical,horizontal,square}`: fail on aspect ratios outside
+  ±2% of the target and warn on low resolution. Vertical video gets stricter
+  subtitle line-width checks. Works alongside the loudness `--preset`.
 - `analyze`: rhythm metrics (avg/median shot length, cuts/min, longest shot),
   `--frames-per-shot 1|2|3`, friendlier errors (missing ffmpeg/file/subtitles,
   bad threshold), Chinese paths verified.

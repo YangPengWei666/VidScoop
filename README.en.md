@@ -71,6 +71,25 @@ vidscoop check episode.mp4 --srt episode.srt
   line after a numeric caption such as `42` to keep it as text.
 - Original wrapping and styling aren't reproduced. Reading-speed and width
   checks use the joined text, including literal markup.
+### `check`: platform presets
+
+Use the optional `--platform` flag to set a target aspect ratio and minimum
+resolution. You can combine it with the loudness `--preset`:
+
+```bash
+vidscoop check episode.mp4 --platform vertical --preset broadcast --srt episode.srt
+```
+
+| `--platform` | Aspect ratio | Minimum resolution (width × height, pixels) |
+|---|---|---|
+| `vertical` | 9:16 | 720x1280 |
+| `horizontal` | 16:9 | 1280x720 |
+| `square` | 1:1 | 1080x1080 |
+
+An aspect ratio outside ±2% of the target fails the check (`FAIL`). Either
+dimension below its minimum triggers only a warning (`WARN`). `vertical` also
+tightens subtitle line-width limits. Checks use encoded dimensions and ignore
+playback rotation metadata.
 
 ## Skills
 
