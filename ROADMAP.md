@@ -3,6 +3,7 @@
 ## v0.2.x (now)
 - [x] `analyze`: shot detection, keyframes, subtitle alignment, rhythm metrics
 - [x] `check`: loudness, silence, black/freeze spans, subtitle QA, exit codes
+- [x] `check-batch`: QA a folder of episodes in one command
 - [x] 7 director-crew agent skills with worked examples
 - [ ] CI workflow live on GitHub
 - [ ] v0.2.0 GitHub release + storyboard example in README
@@ -17,7 +18,6 @@
 
 ## Later / ideas
 - Scene-detection benchmark on a small public test set with published numbers
-- Batch mode for a folder of episodes (series QA in one command)
 - HTML report: click a shot to seek in the source video
 
 Non-goals: downloading videos, bypassing platform restrictions, cloud

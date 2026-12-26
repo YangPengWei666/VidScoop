@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vidscoop.cli import main
-from vidscoop.core import (Cue, Shot, VidScoopError, analyze, assign_cues, check,
-                           parse_scene_times, parse_srt, platform_issues, probe,
-                           rhythm_stats, subtitle_issues)
+from vidscoop.core import (Cue, Shot, VidScoopError, _parse_spans, analyze,
+                           assign_cues, check, parse_scene_times, parse_srt,
+                           platform_issues, probe, rhythm_stats, subtitle_issues)
 
 SRT = """1
 00:00:00,500 --> 00:00:02,000
@@ -204,6 +204,14 @@ class TestSceneParse(unittest.TestCase):
         stderr = "x pts_time:1.25 y\nz pts_time:3.5 w\npts_time:0.01"
         self.assertEqual(parse_scene_times(stderr), [1.25, 3.5])
 
+    def test_black_spans_with_and_without_spaces(self):
+        stderr = ("[blackdetect] black_start:2 black_end:4 black_duration:2\n"
+                  "[blackdetect] black_start: 5.5 black_end: 7 black_duration: 1.5\n")
+        self.assertEqual(_parse_spans(stderr, "black_start", "black_end"), [
+            {"start": 2.0, "end": 4.0, "duration": 2.0},
+            {"start": 5.5, "end": 7.0, "duration": 1.5},
+        ])
+
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
                      "ffmpeg/ffprobe required")
@@ -233,7 +241,7 @@ class TestEndToEnd(unittest.TestCase):
             self.assertIn("integrated_lufs", qa["loudness"])
             self.assertTrue(qa["subtitle_issues"])
             self.assertIn("rhythm", result)
-            self.assertIn("black_spans", qa)
+            self.assertTrue(qa["black_spans"])
 
     def test_chinese_path_no_audio_and_multi_frame(self):
         with tempfile.TemporaryDirectory() as tmp:

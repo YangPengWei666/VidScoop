@@ -90,6 +90,25 @@ An aspect ratio outside ±2% of the target fails the check (`FAIL`). Either
 dimension below its minimum triggers only a warning (`WARN`). `vertical` also
 tightens subtitle line-width limits. Checks use encoded dimensions and ignore
 playback rotation metadata.
+### Check a season of episodes
+
+```bash
+vidscoop check-batch episodes/
+vidscoop check-batch episodes/ --recursive --pattern 'episode-*.mp4' --preset streaming --json
+```
+
+By default, `check-batch` checks `*.mp4` in the named directory using the `web`
+loudness preset. Add `--recursive` to include subdirectories. It skips dot-prefixed
+files and directories and checks each file once. If `episode-01.srt` sits next to
+`episode-01.mp4`, VidScoop checks the subtitles automatically. The sidecar is optional.
+
+The table shows up to 20 rows, prioritizing failed checks (`FAIL`) and file errors
+(`ERROR`) when truncated. Corrupt files and matched non-videos count as `ERROR`
+without stopping the batch. Totals cover the whole batch; `--json` includes every
+file's result. Warnings don't count as issues or block a pass.
+
+Exit codes: `0` if at least one file matched and all passed; `1` for any `FAIL`,
+`ERROR`, or no matches; `2` for invalid arguments or an invalid directory.
 
 ## Skills
 

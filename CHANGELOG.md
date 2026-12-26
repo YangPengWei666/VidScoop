@@ -15,6 +15,11 @@
   bad threshold), Chinese paths verified.
 - `check`: black-span and frozen-span detection, overlong subtitle line
   (safe-area rough check, CJK-aware width), no-audio warning, WARN vs FAIL.
+- Fixed missed black spans when ffmpeg prints timestamps without a space
+  after the colon (for example, `black_start:2`).
+- `check-batch`: run QA on a folder of episodes with optional recursion, glob
+  filtering, automatic `.srt` sidecars, and per-file error handling. Shows up to
+  20 rows or all results with `--json`. Exits 1 on failures, errors, or no matches.
 - `vidscoop doctor` environment self-check.
 - Skills: worked example added to all 7 skills.
 - Docs: storyboard example under `docs/example/`, ROADMAP, PyPI checklist.

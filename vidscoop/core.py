@@ -10,6 +10,7 @@ import html
 import json
 import re
 import shutil
+import stat
 import statistics
 import subprocess
 from bisect import bisect_right
@@ -442,10 +443,10 @@ def detect_silence(path: str | Path, noise_db: float = -45.0,
 def _parse_spans(stderr: str, start_key: str, end_key: str) -> list[dict]:
     spans, start = [], None
     for line in stderr.splitlines():
-        m = re.search(rf"{start_key}: ([0-9.]+)", line)
+        m = re.search(rf"{start_key}:\s*([0-9.]+)", line)
         if m:
             start = float(m.group(1))
-        m = re.search(rf"{end_key}: ([0-9.]+)", line)
+        m = re.search(rf"{end_key}:\s*([0-9.]+)", line)
         if m and start is not None:
             end = float(m.group(1))
             spans.append({"start": start, "end": end,
@@ -548,15 +549,23 @@ def analyze(path: str | Path, out_dir: str | Path, srt: str | Path | None = None
             "out_dir": str(out)}
 
 
-def check(path: str | Path, srt: str | Path | None = None,
-          target_lufs: float | None = None, preset: str = "web",
-          lang: str = "en", platform: str | None = None) -> dict:
+def _validate_check_options(preset: str = "web", lang: str = "en",
+                            platform: str | None = None, **options) -> None:
+    for name in options:
+        if name not in ("srt", "target_lufs"):
+            raise VidScoopError(f"check() got an unexpected keyword argument {name!r}")
     if preset not in PRESETS:
         raise VidScoopError(f"unknown preset {preset!r}, choose from {sorted(PRESETS)}")
     if lang not in SUBTITLE_PROFILES:
         raise VidScoopError(f"unknown lang {lang!r}, choose from {sorted(SUBTITLE_PROFILES)}")
     if platform is not None:
         _validate_platform(platform)
+
+
+def check(path: str | Path, srt: str | Path | None = None,
+          target_lufs: float | None = None, preset: str = "web",
+          lang: str = "en", platform: str | None = None) -> dict:
+    _validate_check_options(preset, lang, platform)
     if target_lufs is None:
         target_lufs = PRESETS[preset]["target_lufs"]
     info = probe(path)
@@ -614,3 +623,62 @@ def check(path: str | Path, srt: str | Path | None = None,
             "subtitle_issues": issues, "black_spans": black,
             "freeze_spans": freeze, "problems": problems,
             "warnings": warnings, "ok": not problems}
+
+
+def check_batch(directory: str | Path, pattern: str = "*.mp4", recursive: bool = False,
+                **check_kwargs) -> dict:
+    """Check matching files in sorted order, reporting paths relative to directory.
+
+    Skip dot-prefixed files and directories below the root. For duplicate matches,
+    symlinks and hard links, the first matching path determines the name and
+    neighboring same-stem .srt (unless srt is supplied explicitly). Probe all
+    matched files regardless of extension: unreadable files and those without a
+    video stream are errors, not failed checks. Issue counts exclude warnings.
+    Invalid check options raise before discovery. No matches yield zero totals.
+    """
+    _validate_check_options(**check_kwargs)
+    root = Path(directory)
+    if not root.is_dir():
+        raise VidScoopError(f"not a directory: {root}")
+    if ".." in Path(pattern).parts:
+        raise VidScoopError("--pattern must not traverse parent directories")
+    glob = root.rglob if recursive else root.glob
+    try:
+        matches = sorted(glob(pattern), key=str)
+    except (ValueError, NotImplementedError, OSError) as exc:
+        raise VidScoopError(f"cannot match {pattern!r} in {root}: {exc}") from exc
+
+    results = []
+    seen = set()
+    passed = failed = errors = 0
+    for path in matches:
+        relative = path.relative_to(root)
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        name = str(relative)
+        try:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            identity = (info.st_dev, info.st_ino) if info.st_ino else path.resolve()
+            if identity in seen:
+                continue
+            seen.add(identity)
+            options = check_kwargs.copy()
+            sidecar = path.with_suffix(".srt")
+            if "srt" not in options and sidecar.is_file():
+                options["srt"] = sidecar
+            report = check(path, **options)
+            if report.get("media") and not report["media"]["width"]:
+                raise VidScoopError("no video stream found")
+        except Exception as exc:
+            errors += 1
+            results.append({"file": name, "ok": False, "error": str(exc) or type(exc).__name__})
+            continue
+        if report["ok"]:
+            passed += 1
+        else:
+            failed += 1
+        results.append({"file": name, "ok": report["ok"], "issues_count": len(report["problems"])})
+    return {"directory": str(root), "total": len(results), "passed": passed,
+            "failed": failed, "errors": errors, "results": results}

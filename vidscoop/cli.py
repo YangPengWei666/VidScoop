@@ -1,12 +1,17 @@
-"""VidScoop CLI: analyze (shot breakdown) and check (pre-publish QA)."""
+"""VidScoop CLI: shot breakdown and pre-publish QA for videos and folders."""
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from itertools import chain, islice
 
 from . import __version__
-from .core import PLATFORM_PRESETS, VidScoopError, analyze, check, doctor
+from .core import (PLATFORM_PRESETS, PRESETS, VidScoopError, analyze, check,
+                   check_batch, doctor)
+
+
+_BATCH_ROW_LIMIT = 20
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,13 +42,28 @@ def main(argv: list[str] | None = None) -> int:
     p_ck.add_argument("--srt", help="optional .srt to validate")
     p_ck.add_argument("--target-lufs", type=float, default=None,
                       help="override preset loudness target")
-    p_ck.add_argument("--preset", choices=("web", "streaming", "broadcast"),
-                      default="web", help="loudness preset (default: web -14 LUFS convention)")
-    p_ck.add_argument("--platform", choices=tuple(PLATFORM_PRESETS),
-                      help="check aspect and minimum resolution; vertical also tightens subtitle limits")
     p_ck.add_argument("--lang", choices=("en", "zh"), default="en",
                       help="subtitle profile: en 20cps/42chars, zh 9cps (Netflix guides)")
-    p_ck.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    p_batch = sub.add_parser(
+        "check-batch", help="run pre-publish QA on a folder of videos",
+        description="Skip dot-prefixed files and directories. Check each file once, using "
+                    "the first matching path and its same-stem .srt if present. Matched "
+                    "non-videos count as errors. Issue counts exclude warnings. "
+                    f"Above {_BATCH_ROW_LIMIT} files the table shows failures and errors first "
+                    f"and stops at {_BATCH_ROW_LIMIT} rows. Use --json for all results.",
+        epilog="For compatibility with check, exit 0 only if all files pass. Failed checks "
+               "and file errors both exit 1; see separate totals to distinguish them. "
+               "If no files match, exit 1 with zero totals.")
+    p_batch.add_argument("directory", metavar="DIR")
+    p_batch.add_argument("--pattern", default="*.mp4", help="file glob (default: *.mp4)")
+    p_batch.add_argument("--recursive", action="store_true", help="include subdirectories")
+    for command in (p_ck, p_batch):
+        command.add_argument("--preset", choices=tuple(PRESETS), default="web",
+                             help="loudness preset (default: web -14 LUFS convention)")
+        command.add_argument("--platform", choices=tuple(PLATFORM_PRESETS),
+                             help="check aspect and minimum resolution; vertical also tightens subtitle limits")
+        command.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     args = parser.parse_args(argv)
     try:
@@ -51,6 +71,34 @@ def main(argv: list[str] | None = None) -> int:
     except VidScoopError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+
+
+def _batch_table_rows(rows: list[dict], limit: int = _BATCH_ROW_LIMIT) -> list[dict]:
+    """Preserve path order unless capped, then prioritize non-passes in path order."""
+    if len(rows) <= limit:
+        return rows
+    problems = (row for row in rows if not row["ok"])
+    passes = (row for row in rows if row["ok"])
+    return list(islice(chain(problems, passes), limit))
+
+
+def _print_batch(result: dict) -> None:
+    rows = _batch_table_rows(result["results"])
+    width = max([len("File")] + [len(row["file"]) for row in rows])
+    print(f"{'File':<{width}}  Status  Issues")
+    for row in rows:
+        if "error" in row:
+            message = " ".join(row["error"].splitlines())
+            print(f"{row['file']:<{width}}  ERROR   -  {message}")
+        else:
+            status = "PASS" if row["ok"] else "FAIL"
+            print(f"{row['file']:<{width}}  {status:<6}  {row['issues_count']}")
+    if not rows:
+        print("No files matched.")
+    elif len(rows) < result["total"]:
+        print(f"Showing {len(rows)} of {result['total']} files. Use --json for all results.")
+    print(f"Total: {result['total']}  Passed: {result['passed']}  "
+          f"Failed: {result['failed']}  Errors: {result['errors']}")
 
 
 def _dispatch(args) -> int:
@@ -70,6 +118,15 @@ def _dispatch(args) -> int:
             print(f"{result['shots']} shots, avg {r.get('avg_shot_s')}s/shot, "
                   f"{r.get('cuts_per_minute')} cuts/min -> {result['out_dir']}/report.html")
         return 0
+
+    if args.command == "check-batch":
+        result = check_batch(args.directory, pattern=args.pattern, recursive=args.recursive,
+                             preset=args.preset, platform=args.platform)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            _print_batch(result)
+        return 0 if result["total"] and result["passed"] == result["total"] else 1
 
     result = check(args.video, srt=args.srt, target_lufs=args.target_lufs,
                    preset=args.preset, lang=args.lang, platform=args.platform)

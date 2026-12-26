@@ -74,6 +74,23 @@ vidscoop check 成片.mp4 --platform vertical --preset broadcast --srt 成片.sr
 
 宽高比偏离目标超过 ±2% 时质检失败（`FAIL`）；宽或高低于最低值只会触发警告（`WARN`）。
 `vertical` 还会收紧字幕行宽限制。检查使用编码宽高，不考虑播放时的旋转元数据。
+### 批量质检一季视频
+
+```bash
+vidscoop check-batch episodes/
+vidscoop check-batch episodes/ --recursive --pattern 'episode-*.mp4' --preset streaming --json
+```
+
+默认只检查指定目录下的 `*.mp4`，使用 `web` 响度预设。加 `--recursive` 可检查子目录。
+命令会跳过名称以 `.` 开头的文件和目录，同一文件只检查一次。若 `episode-01.mp4` 旁有
+`episode-01.srt`，会自动检查字幕；没有字幕文件也能质检。
+
+表格最多显示 20 行，超出时优先显示质检不合格（`FAIL`）和处理出错（`ERROR`）的文件。
+损坏的文件或匹配到的非视频文件记为 `ERROR`，其余文件继续检查。汇总统计覆盖整个批次，
+`--json` 输出所有文件的结果。警告不计入问题数，也不影响通过。
+
+退出码：`0` 表示至少匹配一个文件且全部通过；`1` 表示有 `FAIL`、`ERROR` 或未匹配到文件；
+`2` 表示命令参数有误或目录无效。
 
 ## 2. 导演组技能包（Agent Skills）
 
