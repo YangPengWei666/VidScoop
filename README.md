@@ -91,6 +91,15 @@ vidscoop check-batch episodes/ --recursive --pattern 'episode-*.mp4' --preset st
 
 退出码：`0` 表示至少匹配一个文件且全部通过；`1` 表示有 `FAIL`、`ERROR` 或未匹配到文件；
 `2` 表示命令参数有误或目录无效。
+### 单图故事板（可选）
+
+```bash
+vidscoop analyze demo.mp4 -o teardown/ --contact-sheet
+```
+
+除常规报告外，这条命令还会生成 `teardown/contact-sheet.jpg`。网格按时间顺序排列每个镜头提取的第一张关键帧，并标注镜号和镜头起始时间（如 `#3 00:04.00`）。每格 320×320 像素，画面等比缩放，空白处补黑。6 个镜头排成 3 列 2 行（960×640 像素）。
+
+网格最多 6 列、16 行，只收录前 96 个有关键帧的镜头。超出时会提示截断，常规报告仍包含全部镜头。如果 ffmpeg 缺少 `drawtext` 或可用字体，工具会导出无标签的网格并给出警告。使用 `--json` 时，`contact_sheet` 返回图片路径；未请求或导出失败时为 `null`，导出失败的原因见 `warnings`。
 
 ## 2. 导演组技能包（Agent Skills）
 

@@ -8,11 +8,13 @@ from __future__ import annotations
 import csv
 import html
 import json
+import math
 import re
 import shutil
 import stat
 import statistics
 import subprocess
+import tempfile
 from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from heapq import heappop, heappush
@@ -473,6 +475,52 @@ def detect_freeze(path: str | Path, min_duration: float = 2.0) -> list[dict]:
 
 # ---------- reports ----------
 
+CONTACT_SHEET_MAX_SHOTS = 96
+
+
+def contact_sheet_layout(n_shots: int, max_cols: int = 6) -> tuple[int, int]:
+    """Lay out up to the first 96 shots. Empty grids and nonpositive caps are invalid."""
+    if n_shots < 1:
+        raise VidScoopError("contact sheet requires at least one keyframe")
+    if max_cols < 1:
+        raise VidScoopError("contact sheet requires at least one column")
+    n_shots = min(n_shots, CONTACT_SHEET_MAX_SHOTS)
+    cols = min(max_cols, math.isqrt(n_shots - 1) + 1)
+    return cols, (n_shots + cols - 1) // cols
+
+
+def _write_contact_sheet(shots: list[Shot], target: Path) -> bool:
+    """Fit each keyframe into a 320x320 cell without resetting the grid on size changes."""
+    shots = shots[:CONTACT_SHEET_MAX_SHOTS]
+    cols, rows = contact_sheet_layout(len(shots))
+    fit = ("scale=320:320:force_original_aspect_ratio=decrease:force_divisible_by=2:eval=frame,"
+           "pad=320:320:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1")
+    drawtext = (r"drawtext=text='%{metadata\:label}':fontsize=w/16:fontcolor=white:"
+                "x=8:y=h-th-8:box=1:boxcolor=black@0.7:boxborderw=4")
+    tile = f"tile={cols}x{rows}:nb_frames={len(shots)}"
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        playlist = Path(tmp) / "frames.ffconcat"
+        for labeled in (True, False):
+            sheet = Path(tmp) / ("labeled.jpg" if labeled else "plain.jpg")
+            with playlist.open("w", encoding="utf-8") as manifest:
+                for shot in shots:
+                    frame = shot.keyframes[0].replace("'", r"'\''")
+                    manifest.write(f"file '../{frame}'\nduration 1\n")
+                    if labeled:
+                        label = f"#{shot.index} {fmt_time(shot.start)}"
+                        manifest.write(f"file_packet_meta label '{label}'\n")
+            filters = [fit, drawtext, tile] if labeled else [fit, tile]
+            result = _run([
+                "ffmpeg", "-y", "-v", "error", "-reinit_filter", "0",
+                "-f", "concat", "-safe", "0", "-i", str(playlist),
+                "-vf", ",".join(filters), "-frames:v", "1", "-q:v", "3", str(sheet),
+            ])
+            if result.returncode == 0 and sheet.is_file() and sheet.stat().st_size:
+                sheet.replace(target)
+                return labeled
+    raise VidScoopError(f"could not create contact sheet: {result.stderr.strip()[:300]}")
+
+
 def fmt_time(t: float) -> str:
     m, s = divmod(t, 60)
     return f"{int(m):02d}:{s:05.2f}"
@@ -532,7 +580,7 @@ def _read_srt(srt: str | Path) -> list[Cue]:
 
 
 def analyze(path: str | Path, out_dir: str | Path, srt: str | Path | None = None,
-            threshold: float = 0.4, frames_per_shot: int = 1) -> dict:
+            threshold: float = 0.4, frames_per_shot: int = 1, contact_sheet: bool = False) -> dict:
     if not 0 < threshold < 1:
         raise VidScoopError(f"--threshold must be between 0 and 1, got {threshold}")
     info = probe(path)
@@ -544,9 +592,29 @@ def analyze(path: str | Path, out_dir: str | Path, srt: str | Path | None = None
     if srt:
         assign_cues(shots, _read_srt(srt))
     write_reports(info, shots, out, threshold=threshold)
-    return {"media": info, "shots": len(shots),
-            "rhythm": rhythm_stats(shots, info["duration"]),
-            "out_dir": str(out)}
+    result = {"media": info, "shots": len(shots),
+              "rhythm": rhythm_stats(shots, info["duration"]),
+              "out_dir": str(out), "contact_sheet": None}
+    if contact_sheet:
+        sheet = out / "contact-sheet.jpg"
+        available = [shot for shot in shots if shot.keyframes]
+        warnings = []
+        if len(available) < len(shots):
+            warnings.append(f"contact sheet skipped {len(shots) - len(available)} shot(s) without keyframes")
+        try:
+            labeled = _write_contact_sheet(available, sheet)
+        except (VidScoopError, OSError, subprocess.SubprocessError) as exc:
+            warnings.append(f"contact sheet export failed: {exc}")
+        else:
+            result["contact_sheet"] = str(sheet)
+            if len(available) > CONTACT_SHEET_MAX_SHOTS:
+                warnings.append(f"contact sheet truncated to the first {CONTACT_SHEET_MAX_SHOTS} "
+                                f"of {len(available)} shots with keyframes")
+            if not labeled:
+                warnings.append("contact sheet exported without labels (ffmpeg drawtext or font unavailable)")
+        if warnings:
+            result["warnings"] = warnings
+    return result
 
 
 def _validate_check_options(preset: str = "web", lang: str = "en",

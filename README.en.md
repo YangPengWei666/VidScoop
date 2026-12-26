@@ -109,6 +109,23 @@ file's result. Warnings don't count as issues or block a pass.
 
 Exit codes: `0` if at least one file matched and all passed; `1` for any `FAIL`,
 `ERROR`, or no matches; `2` for invalid arguments or an invalid directory.
+### Single-image storyboard (optional)
+
+```bash
+vidscoop analyze demo.mp4 -o teardown/ --contact-sheet
+```
+
+This adds `teardown/contact-sheet.jpg` alongside the usual reports. The grid
+shows the first extracted keyframe from each shot in order, labeled with the
+shot number and start time (e.g. `#3 00:04.00`). Each 320×320 px cell preserves
+the frame's aspect ratio with black padding. Six shots form a 3-column,
+2-row grid (960×640 px).
+
+The grid fits up to 6 columns and 16 rows. It includes the first 96 shots
+with keyframes and warns if truncated. The reports still cover every shot.
+If ffmpeg lacks `drawtext` or a usable font, VidScoop exports an unlabeled
+grid with a warning. With `--json`, `contact_sheet` is the image path or
+`null` if not requested or if export failed. See `warnings` for export errors.
 
 ## Skills
 

@@ -10,6 +10,9 @@
 - `check --platform {vertical,horizontal,square}`: fail on aspect ratios outside
   ±2% of the target and warn on low resolution. Vertical video gets stricter
   subtitle line-width checks. Works alongside the loudness `--preset`.
+- `analyze --contact-sheet`: export `contact-sheet.jpg` with shot numbers and
+  start times for the first 96 shots with keyframes. Missing `drawtext` or
+  fonts yield an unlabeled grid. Export failures warn without blocking reports.
 - `analyze`: rhythm metrics (avg/median shot length, cuts/min, longest shot),
   `--frames-per-shot 1|2|3`, friendlier errors (missing ffmpeg/file/subtitles,
   bad threshold), Chinese paths verified.

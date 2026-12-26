@@ -7,8 +7,8 @@ import sys
 from itertools import chain, islice
 
 from . import __version__
-from .core import (PLATFORM_PRESETS, PRESETS, VidScoopError, analyze, check,
-                   check_batch, doctor)
+from .core import (CONTACT_SHEET_MAX_SHOTS, PLATFORM_PRESETS, PRESETS,
+                   VidScoopError, analyze, check, check_batch, doctor)
 
 
 _BATCH_ROW_LIMIT = 20
@@ -32,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
                       help="scene-change threshold 0-1 (lower = more shots)")
     p_an.add_argument("--frames-per-shot", type=int, default=1, choices=(1, 2, 3),
                       help="keyframes per shot: 1=midpoint, 3=start/mid/end")
+    p_an.add_argument("--contact-sheet", action="store_true",
+                      help=f"export contact-sheet.jpg using the first keyframe per shot "
+                           f"(320x320 cells; truncate after {CONTACT_SHEET_MAX_SHOTS} shots with a warning)")
     p_an.add_argument("--json", action="store_true",
                       help="print machine-readable JSON to stdout (only JSON)")
     p_an.add_argument("-q", "--quiet", action="store_true", help="print nothing on success")
@@ -110,13 +113,18 @@ def _dispatch(args) -> int:
     if args.command == "analyze":
         result = analyze(args.video, args.out, srt=args.srt,
                          threshold=args.threshold,
-                         frames_per_shot=args.frames_per_shot)
+                         frames_per_shot=args.frames_per_shot,
+                         contact_sheet=args.contact_sheet)
         if args.json:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif not args.quiet:
             r = result["rhythm"]
             print(f"{result['shots']} shots, avg {r.get('avg_shot_s')}s/shot, "
                   f"{r.get('cuts_per_minute')} cuts/min -> {result['out_dir']}/report.html")
+            if result["contact_sheet"]:
+                print(f"contact sheet: {result['contact_sheet']}")
+            for warning in result.get("warnings", []):
+                print(f"  WARN {warning}", file=sys.stderr)
         return 0
 
     if args.command == "check-batch":

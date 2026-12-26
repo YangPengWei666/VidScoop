@@ -14,7 +14,7 @@
 - [ ] OCR of burned-in captions as an optional extra
 - [x] Platform presets for `check` (vertical short / horizontal / square targets)
 - [ ] Skills distribution: skills.sh listing, agentskill.sh submission
-- [ ] `analyze --contact-sheet` single-image storyboard export
+- [x] `analyze --contact-sheet` single-image storyboard export
 
 ## Later / ideas
 - Scene-detection benchmark on a small public test set with published numbers

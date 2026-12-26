@@ -4,13 +4,16 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from vidscoop import core
 from vidscoop.cli import main
 from vidscoop.core import (Cue, Shot, VidScoopError, _parse_spans, analyze,
-                           assign_cues, check, parse_scene_times, parse_srt,
-                           platform_issues, probe, rhythm_stats, subtitle_issues)
+                           assign_cues, check, contact_sheet_layout,
+                           parse_scene_times, parse_srt, platform_issues, probe,
+                           rhythm_stats, subtitle_issues)
 
 SRT = """1
 00:00:00,500 --> 00:00:02,000
@@ -213,6 +216,83 @@ class TestSceneParse(unittest.TestCase):
         ])
 
 
+class TestContactSheetLayout(unittest.TestCase):
+    def test_empty_grid_rejected(self):
+        with self.assertRaises(VidScoopError):
+            contact_sheet_layout(0)
+
+    def test_grid_dimensions(self):
+        for count, expected in [(1, (1, 1)), (2, (2, 1)), (6, (3, 2)),
+                                (7, (3, 3)), (36, (6, 6)), (37, (6, 7)),
+                                (200, (6, 16))]:
+            with self.subTest(count=count):
+                self.assertEqual(contact_sheet_layout(count), expected)
+
+    def test_shot_limit(self):
+        limit = core.CONTACT_SHEET_MAX_SHOTS
+        self.assertEqual(contact_sheet_layout(limit - 6), (6, 15))
+        for count in (limit - 1, limit, limit + 1, 500):
+            with self.subTest(count=count):
+                self.assertEqual(contact_sheet_layout(count), (6, 16))
+
+    def test_column_cap(self):
+        self.assertEqual(contact_sheet_layout(7, max_cols=2), (2, 4))
+        with self.assertRaises(VidScoopError):
+            contact_sheet_layout(7, max_cols=0)
+
+
+class TestContactSheetAnalysis(unittest.TestCase):
+    def _analyze(self, out, count, render):
+        info = {"path": "demo.mp4", "duration": count * 2.25}
+        shots = [Shot(index, (index - 1) * 2.25, index * 2.25,
+                      keyframes=[f"frames/{index}-a.jpg", f"frames/{index}-b.jpg"])
+                 for index in range(1, count + 1)]
+        with (patch.object(core, "probe", return_value=info),
+              patch.object(core, "detect_shots", return_value=shots),
+              patch.object(core, "extract_keyframes"),
+              patch.object(core, "_run", side_effect=render)):
+            return analyze(info["path"], out, contact_sheet=True)
+
+    def test_truncates_only_the_sheet(self):
+        def render(cmd):
+            self.assertIsInstance(cmd, list)
+            playlist = Path(cmd[cmd.index("-i") + 1]).read_text(encoding="utf-8")
+            self.assertEqual(playlist.count("file "), 96)
+            self.assertIn("frames/96-a.jpg", playlist)
+            self.assertNotIn("-b.jpg", playlist)
+            self.assertIn(f"#3 {core.fmt_time(4.5)}", playlist)
+            self.assertIn("fontsize=w/", cmd[cmd.index("-vf") + 1])
+            Path(cmd[-1]).write_bytes(b"test image")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        for count in (96, 500):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                result = self._analyze(out, count, render)
+                self.assertEqual(result["contact_sheet"], str(out / "contact-sheet.jpg"))
+                report = json.loads((out / "shots.json").read_text(encoding="utf-8"))
+                self.assertEqual(len(report["shots"]), count)
+                if count == 96:
+                    self.assertNotIn("warnings", result)
+                else:
+                    self.assertIn("truncated to the first 96 of 500", result["warnings"][0])
+
+    def test_export_failure_keeps_reports(self):
+        def fail_render(cmd):
+            Path(cmd[-1]).write_bytes(b"incomplete")
+            return subprocess.CompletedProcess(cmd, 1, stderr="simulated failure")
+
+        for failure in (fail_render, OSError("simulated failure")):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                result = self._analyze(out, 2, failure)
+                self.assertIsNone(result["contact_sheet"])
+                self.assertIn("simulated failure", result["warnings"][0])
+                self.assertFalse((out / "contact-sheet.jpg").exists())
+                for name in ("shots.json", "shots.csv", "report.md", "report.html"):
+                    self.assertGreater((out / name).stat().st_size, 0)
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
                      "ffmpeg/ffprobe required")
 class TestEndToEnd(unittest.TestCase):
@@ -243,17 +323,82 @@ class TestEndToEnd(unittest.TestCase):
             self.assertIn("rhythm", result)
             self.assertTrue(qa["black_spans"])
 
+    def _make_two_shot_video(self, video):
+        subprocess.run([
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "color=c=red:s=360x640:d=2:r=24",
+            "-f", "lavfi", "-i", "color=c=white:s=360x640:d=2:r=24",
+            "-filter_complex", "[0][1]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", str(video),
+        ], capture_output=True, check=True)
+
+    def test_contact_sheet_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "demo.mp4"
+            self._make_two_shot_video(video)
+            out = Path(tmp) / "导演's 输出 & previews"
+            sheet = out / "contact-sheet.jpg"
+            args = ["analyze", str(video), "-o", str(out), "--json"]
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(main(args), 0)
+            self.assertIsNone(json.loads(stdout.getvalue())["contact_sheet"])
+            self.assertFalse(sheet.exists())
+
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(main(args + ["--contact-sheet", "--frames-per-shot", "3"]), 0)
+            self.assertEqual(json.loads(stdout.getvalue())["contact_sheet"], str(sheet))
+            self.assertTrue(sheet.is_file())
+            self.assertGreater(sheet.stat().st_size, 0)
+            image = core.probe(sheet)
+            self.assertEqual((image["width"], image["height"]), (640, 320))
+
+    def test_contact_sheet_mixed_aspects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "输出 folder"
+            (out / "frames").mkdir(parents=True)
+            shots = []
+            for index, size in enumerate(("360x640", "640x360"), 1):
+                frame = f"frames/导演's frame {index}.jpg"
+                subprocess.run([
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", f"color=white:s={size}",
+                    "-frames:v", "1", str(out / frame),
+                ], capture_output=True, check=True)
+                shots.append(Shot(index, index - 1, index, keyframes=[frame]))
+            sheet = out / "contact-sheet.jpg"
+            core._write_contact_sheet(shots, sheet)
+            pixels = subprocess.run([
+                "ffmpeg", "-v", "error", "-i", str(sheet), "-pix_fmt", "gray", "-f", "rawvideo", "-",
+            ], capture_output=True, check=True).stdout
+            self.assertEqual(len(pixels), 640 * 320)
+            portrait_row = pixels[160 * 640:160 * 640 + 320]
+            landscape_column = pixels[320 + 280::640]
+            for scan in (portrait_row, landscape_column):
+                bright = [pos for pos, value in enumerate(scan) if value > 128]
+                self.assertEqual(bright, list(range(70, 250)))
+
+    def test_contact_sheet_without_drawtext(self):
+        run = core._run
+
+        def without_drawtext(cmd):
+            if "-vf" in cmd and "drawtext" in cmd[cmd.index("-vf") + 1]:
+                return subprocess.CompletedProcess(cmd, 1, stderr="No such filter: drawtext")
+            return run(cmd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "demo.mp4"
+            self._make_two_shot_video(video)
+            out = Path(tmp) / "out"
+            with patch.object(core, "_run", side_effect=without_drawtext):
+                result = analyze(video, out, contact_sheet=True)
+            self.assertEqual(result["contact_sheet"], str(out / "contact-sheet.jpg"))
+            self.assertGreater(Path(result["contact_sheet"]).stat().st_size, 0)
+            self.assertTrue(any("without labels" in warning for warning in result["warnings"]))
+
     def test_chinese_path_no_audio_and_multi_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             video = tmp / "中文路径 参考片.mp4"
-            subprocess.run([
-                "ffmpeg", "-y",
-                "-f", "lavfi", "-i", "color=c=red:s=360x640:d=2:r=24",
-                "-f", "lavfi", "-i", "color=c=white:s=360x640:d=2:r=24",
-                "-filter_complex", "[0][1]concat=n=2:v=1:a=0[v]",
-                "-map", "[v]", str(video),
-            ], capture_output=True, check=True)
+            self._make_two_shot_video(video)
             result = analyze(video, tmp / "输出", frames_per_shot=3)
             self.assertGreaterEqual(result["shots"], 2)
             frames = list((tmp / "输出" / "frames").glob("*.jpg"))
