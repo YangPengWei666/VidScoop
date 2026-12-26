@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- SRT: recover cues across missing separators and mixed line endings, preserve
+  numeric captions and literal arrows, and reject malformed or oversized
+  timestamps without crashing. Normalize unpaired surrogates for UTF-8 reports.
+  `check` now distinguishes `out_of_order` from `overlap` and detects nested
+  overlaps. `analyze` uses binary search for midpoint alignment and skips gaps.
+  Added seeded parser tests and a reproducible benchmark in `tests/bench_srt.py`.
 - `analyze`: rhythm metrics (avg/median shot length, cuts/min, longest shot),
   `--frames-per-shot 1|2|3`, friendlier errors (missing ffmpeg/file/subtitles,
   bad threshold), Chinese paths verified.

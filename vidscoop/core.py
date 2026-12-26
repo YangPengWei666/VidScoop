@@ -12,7 +12,9 @@ import re
 import shutil
 import statistics
 import subprocess
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
+from heapq import heappop, heappush
 from pathlib import Path
 
 
@@ -208,32 +210,77 @@ class Cue:
         return round(len(self.text.replace(" ", "")) / dur, 1)
 
 
-def _srt_time(s: str) -> float:
-    h, m, rest = s.strip().split(":")
-    sec, ms = rest.replace(".", ",").split(",")
-    return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
+_SRT_TIME = re.compile(r"(\d{1,9}):([0-5]\d):([0-5]\d)[,.](\d{3})", re.ASCII)
+
+
+def _srt_time(s: str) -> float | None:
+    """Parse H:MM:SS,mmm (or .mmm), returning None for invalid fields.
+
+    One to nine hour digits allow long recordings while keeping integer
+    conversions bounded and adjacent milliseconds distinct in float seconds.
+    """
+    match = _SRT_TIME.fullmatch(s.strip())
+    if not match:
+        return None
+    hours, minutes, seconds, millis = map(int, match.groups())
+    return ((hours * 3600 + minutes * 60 + seconds) * 1000 + millis) / 1000
+
+
+def _srt_timing(line: str) -> tuple[float, float] | None:
+    left, arrow, right = line.partition("-->")
+    if not arrow:
+        return None
+    start, end = _srt_time(left), _srt_time(right)
+    if start is None or end is None:
+        return None
+    return start, end
 
 
 def parse_srt(text: str) -> list[Cue]:
+    """Read any string in file order, ignoring junk outside cues without raising.
+
+    Each valid timing starts a cue, even without a blank separator. Keep empty
+    cues, overlaps and nonpositive durations for subtitle_issues. A blank line
+    ends the body; otherwise only a decimal index immediately before the next
+    timing is discarded. Join trimmed lines literally, including tags and arrows.
+    Combine surrogate pairs and replace unpaired surrogates with U+FFFD so
+    captions can be written to UTF-8 reports. NUL is preserved (escaped in JSON).
+    """
+    if not text.isascii() and re.search(r"[\ud800-\udfff]", text):
+        text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     cues = []
-    for block in re.split(r"\n\s*\n", text.strip()):
-        lines = [ln for ln in block.splitlines() if ln.strip()]
-        timing = next((ln for ln in lines if "-->" in ln), None)
-        if not timing:
+    timing = None
+    body = []
+    lines = text.removeprefix("\ufeff").splitlines()
+    lines.append("")
+    for raw in lines:
+        line = raw.strip()
+        next_timing = _srt_timing(line)
+        if line and next_timing is None:
+            if timing is not None:
+                body.append(line)
             continue
-        start_s, end_s = timing.split("-->")
-        body = " ".join(ln for ln in lines if "-->" not in ln and not ln.strip().isdigit())
-        cues.append(Cue(_srt_time(start_s), _srt_time(end_s), body.strip()))
+        if timing is not None:
+            if next_timing is not None and body and body[-1].isdecimal():
+                body.pop()
+            cues.append(Cue(*timing, " ".join(body)))
+            body.clear()
+        timing = next_timing
     return cues
 
 
 def assign_cues(shots: list[Shot], cues: list[Cue]) -> None:
+    """Assign by midpoint to non-overlapping shots, preserving cue file order."""
+    shots = sorted(shots, key=lambda shot: shot.start)
+    starts = [shot.start for shot in shots]
     for cue in cues:
         mid = (cue.start + cue.end) / 2
-        for shot in shots:
-            if shot.start <= mid < shot.end or (shot is shots[-1] and mid <= shot.end):
-                shot.lines.append(cue.text)
-                break
+        position = bisect_right(starts, mid) - 1
+        if position < 0:
+            continue
+        shot = shots[position]
+        if mid < shot.end or (shot is shots[-1] and mid == shot.end):
+            shot.lines.append(cue.text)
 
 
 PRESETS = {
@@ -252,9 +299,32 @@ SUBTITLE_PROFILES = {
 }
 
 
+def _cue_overlaps(cues: list[Cue]) -> dict[int, tuple[int, float]]:
+    """Find one earlier file entry overlapping each cue, in O(n log n) time.
+
+    Sweep by start time, keeping the lowest active file index atop the heap.
+    Every other active cue has already overlapped a lower index, so only the
+    top and the new cue need comparing. Expire entries as they reach the top.
+    """
+    active = []
+    overlaps = {}
+    for position, cue in sorted(enumerate(cues, 1), key=lambda item: item[1].start):
+        if cue.end <= cue.start:
+            continue
+        while active and active[0][1] <= cue.start:
+            heappop(active)
+        if active:
+            other, end = active[0]
+            earlier, later = sorted((position, other))
+            overlaps.setdefault(later, (earlier, min(end, cue.end) - cue.start))
+        heappush(active, (position, cue.end))
+    return overlaps
+
+
 def subtitle_issues(cues: list[Cue], max_cps: float = 20.0,
                     max_line_chars: int = 44) -> list[dict]:
     issues = []
+    overlaps = _cue_overlaps(cues)
     prev = None
     for i, cue in enumerate(cues, 1):
         if cue.end <= cue.start:
@@ -277,8 +347,13 @@ def subtitle_issues(cues: list[Cue], max_cps: float = 20.0,
         if width > max_line_chars:
             issues.append({"cue": i, "kind": "long_line",
                            "detail": f"display width {width} > {max_line_chars}, may overflow safe area"})
-        if prev and cue.start < prev.end:
-            issues.append({"cue": i, "kind": "overlap", "detail": f"starts {prev.end - cue.start:.2f}s before previous ends"})
+        if prev and cue.start < prev.start:
+            issues.append({"cue": i, "kind": "out_of_order",
+                           "detail": f"starts {prev.start - cue.start:.3f}s before previous start"})
+        if i in overlaps:
+            earlier, duration = overlaps[i]
+            issues.append({"cue": i, "kind": "overlap",
+                           "detail": f"overlaps cue {earlier} by {duration:.3f}s"})
         prev = cue
     return issues
 

@@ -29,6 +29,49 @@ vidscoop check episode.mp4 --srt episode.srt
   and frozen spans, subtitle flash/overlap/reading-speed/overlong lines,
   aspect ratio. Exit code 1 = not ready, WARN does not block.
 
+### SRT subtitles (`--srt`)
+
+**Accepted input**
+
+- UTF-8 with or without a leading BOM; LF, CRLF or CR line endings. Indices
+  may be missing, duplicated or out of order. Blank separators are optional
+  and may repeat.
+- Example timing: `100:02:03,004 --> 100:02:04.500`. Use 1–9 ASCII digits
+  for hours, two each for minutes and seconds (`00`–`59`), and exactly three
+  for milliseconds after a comma or dot. Spaces around `-->` are optional.
+
+**Parser and QA guarantees**
+
+- `parse_srt(text: str)` is deterministic and does not raise on malformed
+  text. Each valid timing line produces one cue in file order. No valid
+  timing lines means `[]`.
+- Start and end are finite, nonnegative seconds. Empty captions, overlaps,
+  backwards starts and zero or negative durations survive parsing without
+  sorting or retiming.
+- Caption lines are trimmed and joined with one space. Internal spacing,
+  numbers, literal arrows, HTML tags, CJK and emoji survive. Surrogate pairs
+  are combined, unpaired surrogates become `U+FFFD`, and NUL is preserved
+  and escaped in JSON.
+- `check` numbers parsed cues from 1 in file order, ignoring source indices.
+  It flags `bad_duration` for end ≤ start and `out_of_order` when a cue starts
+  before the preceding cue's start. A cue gets one `overlap` if it shares
+  positive time with any earlier file entry. Touching endpoints don't count.
+- `analyze` assigns each cue by midpoint, retaining file order within a shot.
+  A cut belongs to the next shot; the final endpoint is inclusive. Midpoints
+  in gaps or outside the shots are not assigned.
+
+**Known limitations**
+
+- The CLI does not guess encodings. Non-UTF-8 files may fail before parsing.
+  Only a complete timing line starts a cue; trailing positioning settings
+  aren't supported. Malformed timing lines are literal text inside a caption
+  and ignored outside one.
+- A blank line ends a cue. Without a blank separator, a decimal-only line
+  immediately before the next timing is treated as its index. Add a blank
+  line after a numeric caption such as `42` to keep it as text.
+- Original wrapping and styling aren't reproduced. Reading-speed and width
+  checks use the joined text, including literal markup.
+
 ## Skills
 
 Seven SKILL.md skills in `skills/` for Claude Code / Codex and other
