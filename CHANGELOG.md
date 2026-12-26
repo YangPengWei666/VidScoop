@@ -13,6 +13,10 @@
 - `analyze --contact-sheet`: export `contact-sheet.jpg` with shot numbers and
   start times for the first 96 shots with keyframes. Missing `drawtext` or
   fonts yield an unlabeled grid. Export failures warn without blocking reports.
+- Refactor: split `vidscoop/core.py` into focused modules without changing CLI
+  behavior, analysis results, or report formats. The `vidscoop.core` shim
+  guarantees compatibility for all existing imports. See the [contributor notes](CONTRIBUTING.md#python-compatibility-after-the-core-split)
+  for updated patch targets and pickle paths.
 - `analyze`: rhythm metrics (avg/median shot length, cuts/min, longest shot),
   `--frames-per-shot 1|2|3`, friendlier errors (missing ffmpeg/file/subtitles,
   bad threshold), Chinese paths verified.

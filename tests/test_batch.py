@@ -15,7 +15,7 @@ class TestCheckBatch(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        checker = patch("vidscoop.core.check", return_value={"ok": True, "problems": []})
+        checker = patch("vidscoop.qc.check", return_value={"ok": True, "problems": []})
         self.check = checker.start()
         self.addCleanup(checker.stop)
 

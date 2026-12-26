@@ -92,7 +92,7 @@ class TestPlatformIssues(unittest.TestCase):
         video = {"codec_type": "video", "width": 1920, "height": 1080,
                  "side_data_list": [{"side_data_type": "Display Matrix", "rotation": 90}]}
         output = subprocess.CompletedProcess([], 0, stdout=json.dumps({"streams": [video]}))
-        with patch("vidscoop.core.require_ffmpeg"), patch("vidscoop.core._run", return_value=output):
+        with patch("vidscoop.probe.require_ffmpeg"), patch("vidscoop.probe._run", return_value=output):
             info = probe(__file__)
         self.assertEqual((info["width"], info["height"]), (1920, 1080))
         self.assertEqual(platform_issues(info, "horizontal"), [])
@@ -111,7 +111,7 @@ class TestPlatformIssues(unittest.TestCase):
             with self.subTest(info=info):
                 with self.assertRaisesRegex(VidScoopError, "positive integer video dimensions"):
                     platform_issues(info, "vertical")
-                with patch("vidscoop.core.probe", return_value={"has_audio": False, **info}):
+                with patch("vidscoop.qc.probe", return_value={"has_audio": False, **info}):
                     with self.assertRaisesRegex(VidScoopError, "positive integer video dimensions"):
                         check("demo.mp4", platform="vertical")
 
@@ -151,9 +151,9 @@ class TestPlatformCheck(unittest.TestCase):
 
     def test_check_result_round_trips_through_json(self):
         info = {"width": 1280, "height": 720, "has_audio": False, "duration": 5.0}
-        with (patch("vidscoop.core.probe", return_value=info),
-              patch("vidscoop.core.detect_black", return_value=[]),
-              patch("vidscoop.core.detect_freeze", return_value=[])):
+        with (patch("vidscoop.qc.probe", return_value=info),
+              patch("vidscoop.qc.detect_black", return_value=[]),
+              patch("vidscoop.qc.detect_freeze", return_value=[])):
             result = check("demo.mp4", platform="vertical")
         self.assertEqual(len(result["platform_issues"]), 2)
         self.assertEqual(json.loads(json.dumps(result)), result)
@@ -169,9 +169,9 @@ class TestPlatformCheck(unittest.TestCase):
         for platform, width, height, exit_code, kinds in cases:
             info = {"width": width, "height": height, "has_audio": True, "duration": 5.0}
             with (self.subTest(platform=platform, width=width, height=height),
-                  patch("vidscoop.core.probe", return_value=info),
-                  patch("vidscoop.core.measure_loudness", return_value=loudness),
-                  patch("vidscoop.core._run", return_value=subprocess.CompletedProcess([], 0, stderr="")),
+                  patch("vidscoop.qc.probe", return_value=info),
+                  patch("vidscoop.qc.measure_loudness", return_value=loudness),
+                  patch("vidscoop.qc._run", return_value=subprocess.CompletedProcess([], 0, stderr="")),
                   patch("sys.stdout", new_callable=io.StringIO) as output):
                 status = main(["check", "demo.mp4", "--platform", platform,
                                "--preset", "broadcast", "--json"])
@@ -189,10 +189,10 @@ class TestPlatformCheck(unittest.TestCase):
         info = {"width": 720, "height": 1280, "has_audio": False, "duration": 5.0}
         for lang, text in (("en", "a" * 33), ("zh", "字" * 13)):
             with (self.subTest(lang=lang),
-                  patch("vidscoop.core.probe", return_value=info),
-                  patch("vidscoop.core._read_srt", return_value=[Cue(0, 3, text)]),
-                  patch("vidscoop.core.detect_black", return_value=[]),
-                  patch("vidscoop.core.detect_freeze", return_value=[])):
+                  patch("vidscoop.qc.probe", return_value=info),
+                  patch("vidscoop.qc._read_srt", return_value=[Cue(0, 3, text)]),
+                  patch("vidscoop.qc.detect_black", return_value=[]),
+                  patch("vidscoop.qc.detect_freeze", return_value=[])):
                 default = check("demo.mp4", srt="demo.srt", lang=lang)
                 self.assertIsNone(default["platform"])
                 self.assertTrue(default["ok"])
@@ -247,10 +247,10 @@ class TestContactSheetAnalysis(unittest.TestCase):
         shots = [Shot(index, (index - 1) * 2.25, index * 2.25,
                       keyframes=[f"frames/{index}-a.jpg", f"frames/{index}-b.jpg"])
                  for index in range(1, count + 1)]
-        with (patch.object(core, "probe", return_value=info),
-              patch.object(core, "detect_shots", return_value=shots),
-              patch.object(core, "extract_keyframes"),
-              patch.object(core, "_run", side_effect=render)):
+        with (patch("vidscoop.analyze.probe", return_value=info),
+              patch("vidscoop.analyze.detect_shots", return_value=shots),
+              patch("vidscoop.analyze.extract_keyframes"),
+              patch("vidscoop.report._run", side_effect=render)):
             return analyze(info["path"], out, contact_sheet=True)
 
     def test_truncates_only_the_sheet(self):
@@ -388,7 +388,7 @@ class TestEndToEnd(unittest.TestCase):
             video = Path(tmp) / "demo.mp4"
             self._make_two_shot_video(video)
             out = Path(tmp) / "out"
-            with patch.object(core, "_run", side_effect=without_drawtext):
+            with patch("vidscoop.report._run", side_effect=without_drawtext):
                 result = analyze(video, out, contact_sheet=True)
             self.assertEqual(result["contact_sheet"], str(out / "contact-sheet.jpg"))
             self.assertGreater(Path(result["contact_sheet"]).stat().st_size, 0)
